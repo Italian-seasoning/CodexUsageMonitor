@@ -8,7 +8,8 @@ extension Notification.Name {
 }
 
 enum SnapshotDisplay {
-    static func load() -> CodexUsageSnapshot? {
+    static func load(provider: UsageProvider = .codex) -> CodexUsageSnapshot? {
+        if provider != .codex { return CodexUsageSnapshotStore.load(provider: provider) }
         guard let snapshot = CodexUsageSnapshotStore.load() else { return nil }
         guard OnboardingStateStore.hasCurrentCodexDataAccess() else { return snapshot }
         return CodexSessionNames.applying(to: snapshot, from: FileManager.default.homeDirectoryForCurrentUser
@@ -16,85 +17,14 @@ enum SnapshotDisplay {
     }
 }
 
-struct DetailedContentView: View {
-    @EnvironmentObject private var settingsModel: CodexUsageSettingsModel
-    @State private var section = AppSection.history
-    @State private var analysisSelection = AnalysisSelection()
-    @State private var snapshot = SnapshotDisplay.load() ?? .empty
-    @State private var refreshRecord = BackgroundRefreshAgent.loadRecord()
-    @State private var isRefreshing = false
-    @State private var presentsDataHealth = false
-
-    private var health: SnapshotHealth {
-        SnapshotHealth(snapshot: snapshot, record: refreshRecord, isRefreshing: isRefreshing)
-    }
-
-    var body: some View {
-        ZStack {
-            WindowBackdrop(light: settingsModel.settings.appTheme == .runway).ignoresSafeArea()
-            AppPalette.windowTint.ignoresSafeArea()
-
-            HStack(spacing: 0) {
-                AppRail(
-                    selection: $section,
-                    presentsDataHealth: $presentsDataHealth,
-                    health: health
-                )
-
-                Group {
-                    switch section {
-                    case .analysis, .history:
-                        AnalysisView(snapshot: snapshot, health: health, selection: $analysisSelection, section: .history)
-                    case .sessions:
-                        SessionsView(snapshot: snapshot, health: health)
-                    case .models:
-                        ModelsView(snapshot: snapshot, health: health)
-                    case .widgets:
-                        WidgetsView(snapshot: snapshot)
-                    case .settings:
-                        SettingsView()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .overlay(alignment: .bottomLeading) {
-                if presentsDataHealth {
-                    DataHealthView(
-                        snapshot: $snapshot,
-                        record: $refreshRecord,
-                        isRefreshing: $isRefreshing
-                    )
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                    }
-                    .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
-                    .padding(.leading, 64)
-                    .padding(.bottom, 16)
-                }
-            }
-        }
-        .frame(minWidth: 980, idealWidth: 1080, minHeight: 660, idealHeight: 720)
-        .preferredColorScheme(settingsModel.settings.appTheme.colorScheme)
-        .environment(\.colorScheme, settingsModel.settings.appTheme.colorScheme)
-        .foregroundStyle(AppPalette.text)
-        .tint(AppPalette.accent)
-        .id(settingsModel.settings.appTheme)
-        .onReceive(NotificationCenter.default.publisher(for: .codexUsageSnapshotDidChange)) { _ in
-            snapshot = SnapshotDisplay.load() ?? snapshot
-            refreshRecord = BackgroundRefreshAgent.loadRecord()
-        }
-    }
-}
-
-
 /// Navigation pulls out of the window's glass edge into the transparent gutter.
 struct ContentView: View {
     @EnvironmentObject private var settingsModel: CodexUsageSettingsModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var snapshot = SnapshotDisplay.load() ?? .empty
+    @AppStorage("Runway.provider") private var provider = UsageProvider.codex
+    @State private var snapshot = SnapshotDisplay.load(provider: UserDefaults.standard.string(forKey: "Runway.provider")
+        .flatMap(UsageProvider.init(rawValue:)) ?? .codex) ?? .empty
     @State private var section = AppSection.analysis
     @State private var selectedSessionID: String?
     @State private var railOpen = false
@@ -169,35 +99,29 @@ struct ContentView: View {
                         }
                     }
                     .id(section)
-                    .transition(reduceMotion ? .opacity : .asymmetric(
-                        insertion: .offset(x: 0, y: 12).combined(with: .opacity),
-                        removal: .opacity
-                    ))
+                    .transition(.opacity)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .padding(.leading, 76)
-                .padding(.trailing, 12)
-                .padding(.vertical, 12)
+                .padding(.trailing, AppSpacing.sm)
+                .padding(.vertical, AppSpacing.sm)
                 .workspaceGlass(shape: shape, namespace: glassNamespace, opaque: reduceTransparency)
 
                 if !railOpen {
+                    // Grab handle on the edge; the drop takes over once a pull starts.
                     Capsule()
-                        .fill(Color.primary.opacity(0.38))
-                        .frame(width: 3, height: 32)
-                        .position(x: 82 - stretch * 32, y: geometry.size.height / 2)
+                        .fill(Color.primary.opacity(0.28))
+                        .frame(width: 3, height: 30)
+                        .position(x: 82, y: edgeAnchor)
+                        .opacity(max(0, 1 - Double(stretch) * 3))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
-                if railOpen {
-                    navigationRail
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                        .padding(.leading, 41 - WorkspaceNavigationGeometry.width / 2)
-                        .transition(reduceMotion ? .opacity : .offset(x: 18).combined(with: .opacity))
-                }
+                railDrop(height: geometry.size.height)
                 mouseTracking(height: geometry.size.height)
             }
             .coordinateSpace(name: "workspace")
-            .animation(motion, value: section)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: section)
         }
     }
 
@@ -213,7 +137,7 @@ struct ContentView: View {
     }
 
     private var windowControls: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: AppSpacing.xs) {
             Button { NSApp.keyWindow?.close() } label: {
                 Circle().fill(Color.red.opacity(0.8)).frame(width: 11, height: 11)
                     .frame(width: 20, height: 20).contentShape(Rectangle())
@@ -242,14 +166,10 @@ struct ContentView: View {
             } else {
                 Spacer()
             }
-            if section == .analysis {
-                Text(section.title)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
+            providerPicker.buttonStyle(.automatic)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 22).padding(.top, 15).padding(.bottom, 3)
+        .padding(.horizontal, AppSpacing.lg).padding(.top, AppSpacing.md).padding(.bottom, AppSpacing.xxs)
     }
 
     private func mouseTracking(height: CGFloat) -> some View {
@@ -260,6 +180,11 @@ struct ContentView: View {
                     withAnimation(motion) {
                         edgeAnchor = min(max(point.y, 98), height - 98)
                     }
+                }
+                // Moving back into the content closes the peek, like letting go of the edge.
+                if railOpen, let point, point.x > WorkspaceNavigationGeometry.dismissX {
+                    dismissRail()
+                    return
                 }
                 let item = railOpen ? point.flatMap {
                     WorkspaceNavigationGeometry.section(at: $0, height: height)
@@ -272,8 +197,10 @@ struct ContentView: View {
             onPull: { progress, y in
                 edgeAnchor = min(max(y, 98), height - 98)
                 if progress == 0 {
-                    withAnimation(motion) { stretch = 0 }
-                } else { stretch = progress }
+                    withAnimation(liquid) { stretch = 0 }
+                } else {
+                    withAnimation(.interactiveSpring(response: 0.18, dampingFraction: 0.86)) { stretch = progress }
+                }
             },
             onReveal: { y in
                 edgeAnchor = min(max(y, 98), height - 98)
@@ -284,19 +211,57 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// A glass drop grows out of the edge bulge while pulling, then stretches into the rail.
+    /// One shape animates the whole way, so the motion reads as liquid instead of a panel swap.
+    private func railDrop(height: CGFloat) -> some View {
+        let open = railOpen
+        let pull = reduceMotion ? 0 : stretch
+        let fullHeight = WorkspaceNavigationGeometry.height
+        let width = open ? WorkspaceNavigationGeometry.width : 10 + 26 * pull
+        let dropHeight = open ? fullHeight : 18 + 70 * pull
+        let centerX = open ? 41 : 76 - width / 2 - 4 * pull
+        let centerY = open ? height / 2 : edgeAnchor
+        let visible = open || pull > 0.02
+        return ZStack {
+            RoundedRectangle(cornerRadius: min(AppRadius.panel, width / 2), style: .continuous)
+                .fill(railFill)
+                .overlay {
+                    RoundedRectangle(cornerRadius: min(AppRadius.panel, width / 2), style: .continuous)
+                        .stroke(AppPalette.panelBorder, lineWidth: 1)
+                }
+                .shadow(color: .black.opacity(open ? 0.18 : 0.08), radius: open ? 14 : 6, x: 2, y: 4)
+            if open {
+                navigationRail
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 10)).animation(.easeOut(duration: 0.22).delay(0.08)))
+            }
+        }
+        .frame(width: width, height: dropHeight)
+        .position(x: centerX, y: centerY)
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(open)
+        .accessibilityHidden(!open)
+    }
+
+    private var railFill: AnyShapeStyle {
+        if reduceTransparency { return AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) }
+        return AnyShapeStyle(.regularMaterial)
+    }
+
     private var navigationRail: some View {
         VStack(spacing: 0) {
             ForEach(AppSection.allCases) { item in
                 Button { select(item); dismissRail() } label: {
                     Image(systemName: item.symbol)
-                        .font(.system(size: 17, weight: .medium))
-                        .frame(width: 40, height: 42)
-                        .foregroundStyle(section == item ? settingsModel.settings.appTheme.accent : .primary)
+                        .font(.system(size: AppTypeScale.pageTitle, weight: .medium))
+                        .frame(width: 40, height: 40)
+                        .foregroundStyle(section == item ? Color.white : Color.primary.opacity(hoveredSection == item ? 1 : 0.72))
                         .background(
-                            section == item ? settingsModel.settings.appTheme.accent.opacity(0.18)
-                                : hoveredSection == item ? Color.white.opacity(0.08) : .clear,
-                            in: RoundedRectangle(cornerRadius: 12)
+                            section == item ? settingsModel.settings.appTheme.accent
+                                : hoveredSection == item ? Color.primary.opacity(0.1) : .clear,
+                            in: RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
                         )
+                        .scaleEffect(hoveredSection == item && !reduceMotion ? 1.06 : 1)
+                        .animation(.spring(response: 0.2, dampingFraction: 1), value: hoveredSection)
                         .frame(width: WorkspaceNavigationGeometry.width, height: WorkspaceNavigationGeometry.rowHeight)
                         .contentShape(Rectangle())
                 }
@@ -306,15 +271,14 @@ struct ContentView: View {
                 .accessibilityAddTraits(section == item ? .isSelected : [])
             }
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, AppSpacing.xs)
         .frame(width: WorkspaceNavigationGeometry.width, height: WorkspaceNavigationGeometry.height)
-        .navigationGlass(namespace: glassNamespace, opaque: reduceTransparency)
     }
 
     private var activityPage: some View {
         MagneticScrollView { height in
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: AppSpacing.sm) {
+                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                     HStack {
                         Menu {
                             Button("Follow latest activity") { selectedSessionID = nil }
@@ -332,10 +296,10 @@ struct ContentView: View {
                         Text(activity?.status() ?? "Awaiting data")
                             .foregroundStyle(activity?.status() == "Working" ? AppPalette.positive : .secondary)
                     }
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: AppTypeScale.caption, weight: .medium))
                     if let title = activity?.displayTitle {
                         Text(title)
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.system(size: AppTypeScale.sectionTitle, weight: .medium))
                             .lineLimit(2)
                             .help(title)
                     }
@@ -349,70 +313,96 @@ struct ContentView: View {
                                 .help("\(tokens.compactTokenString) / \(window.compactTokenString) context tokens")
                         }
                     }
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .font(.system(size: AppTypeScale.label)).foregroundStyle(.secondary)
                 }
                 let usage = activity?.usage ?? snapshot.currentSession
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: AppSpacing.xs) {
                     Text("Session usage")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: AppTypeScale.caption, weight: .medium))
                         .foregroundStyle(.secondary)
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: AppSpacing.xs) {
                         Text(usage.total.compactTokenString)
-                            .font(.system(size: 36, weight: .semibold)).tracking(-1.2).monospacedDigit()
-                        Text("tokens").font(.system(size: 12)).foregroundStyle(.secondary)
+                            .font(.system(size: AppTypeScale.display, weight: .semibold)).tracking(-1.2).monospacedDigit()
+                        Text("tokens").font(.system(size: AppTypeScale.label)).foregroundStyle(.secondary)
                         Spacer(minLength: 8)
                         Text("\((activity?.requests ?? snapshot.currentSessionTurns ?? 0).formatted()) requests")
-                            .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                            .font(.system(size: AppTypeScale.label)).monospacedDigit().foregroundStyle(.secondary)
                     }
                     if let points = activity?.usageHistory, !points.isEmpty {
-                        WidgetSparkline(chart: WidgetChartContent(
-                            points: points.map { WidgetChartPoint(date: $0.date, value: Double($0.totalTokens)) },
-                            accessibilitySummary: "Session token history, latest \(usage.total.compactTokenString) tokens"
-                        ), palette: activityPalette)
-                        .frame(height: max(24, height - 362))
-                        HStack {
-                            Text("Recent history")
-                            Spacer()
-                            Text("Latest")
-                        }
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                        SessionUsageChart(points: points, accent: settingsModel.settings.appTheme.accent,
+                                          highlight: activityPalette.highlight)
+                        .frame(minHeight: 40, maxHeight: .infinity)
+                    } else {
+                        Spacer(minLength: 0)
                     }
                 }
-                .padding(.top, 4)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Remaining allowance")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    HStack(alignment: .top, spacing: 20) {
-                        if snapshot.rateLimits?.showsFiveHour == true {
-                        WidgetAllowanceMeter(title: "5-hour", window: snapshot.rateLimits?.fiveHour, palette: activityPalette,
-                            showsConsumption: true, consumptionRate: snapshot.rateLimits?.consumptionPer15Minutes(for: snapshot.rateLimits?.fiveHour))
+                .padding(AppSpacing.sm)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .appGlassPanel()
+                .cursorGlowBorder(radius: AppRadius.card, accent: settingsModel.settings.appTheme.accent, isEnabled: !reduceMotion)
+                if snapshot.rateLimits?.fiveHour != nil || snapshot.rateLimits?.weekly != nil {
+                    VStack(alignment: .leading, spacing: AppSpacing.xs) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Remaining allowance")
+                            Spacer(minLength: AppSpacing.xs)
+                            if let observed = snapshot.rateLimits?.weekly?.observedAt ?? snapshot.rateLimits?.fiveHour?.observedAt {
+                                Text(observed.formatted(date: .omitted, time: .shortened)).monospacedDigit()
+                                    .help("Last read \(observed.formatted(date: .abbreviated, time: .shortened))")
+                            }
                         }
-                        WidgetAllowanceMeter(title: "Weekly", window: snapshot.rateLimits?.weekly, palette: activityPalette,
-                            showsConsumption: true, consumptionRate: snapshot.rateLimits?.consumptionPer15Minutes(for: snapshot.rateLimits?.weekly))
+                        .font(.system(size: AppTypeScale.caption, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        HStack(alignment: .top, spacing: AppSpacing.lg) {
+                            if snapshot.rateLimits?.showsFiveHour == true {
+                            WidgetAllowanceMeter(title: "5-hour", window: snapshot.rateLimits?.fiveHour, palette: activityPalette,
+                                showsConsumption: true, consumptionRate: snapshot.rateLimits?.consumptionPer15Minutes(for: snapshot.rateLimits?.fiveHour),
+                                showsFootnotes: false)
+                            .help(resetHelp(snapshot.rateLimits?.fiveHour))
+                            }
+                            WidgetAllowanceMeter(title: "Weekly", window: snapshot.rateLimits?.weekly, palette: activityPalette,
+                                showsConsumption: true, consumptionRate: snapshot.rateLimits?.consumptionPer15Minutes(for: snapshot.rateLimits?.weekly),
+                                showsFootnotes: false)
+                            .help(resetHelp(snapshot.rateLimits?.weekly))
+                        }
                     }
+                    .padding(AppSpacing.sm)
+                    .appGlassPanel()
+                    .cursorGlowBorder(radius: AppRadius.card, accent: settingsModel.settings.appTheme.accent, isEnabled: !reduceMotion)
+                } else {
+                    // Claude Code does not report allowance locally; show today's spend instead.
+                    HStack(alignment: .firstTextBaseline, spacing: AppSpacing.lg) {
+                        summaryValue("Today", snapshot.today.total.compactTokenString)
+                        summaryValue("Sessions", (snapshot.recentSessions.filter { Calendar.current.isDateInToday($0.updatedAt) }.count).formatted())
+                        summaryValue("Streak", "\(snapshot.currentStreak)d")
+                        Spacer(minLength: 0)
+                    }
+                    .padding(AppSpacing.sm)
+                    .appGlassPanel()
+                    .cursorGlowBorder(radius: AppRadius.card, accent: settingsModel.settings.appTheme.accent, isEnabled: !reduceMotion)
                 }
-                .padding(12)
-                .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 14))
-                Spacer(minLength: 0)
                 HStack {
                     Button { presentsDataHealth = true } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: AppSpacing.xxs) {
                             Circle().fill(health.color).frame(width: 5, height: 5)
-                            Text(health.title).font(.system(size: 11))
+                            Text(health.title).font(.system(size: AppTypeScale.caption))
                         }
                     }
                     .buttonStyle(.plain).help(health.detail)
                     .popover(isPresented: $presentsDataHealth) {
                         DataHealthView(snapshot: $snapshot, record: $refreshRecord, isRefreshing: $isRefreshing)
-                            .frame(width: 320).padding(14)
+                            .frame(width: 320).padding(AppSpacing.sm)
                     }
                     Spacer()
                     Button {
                         isRefreshing = true
                         Task {
-                            let result = await RefreshCoordinator.shared.refresh(trigger: .manual, force: true)
+                            let source = provider
+                            let result = source != .codex
+                                ? await Task.detached(priority: .userInitiated) {
+                                    AgentSnapshotRefresh.run(source, force: true)
+                                    return RefreshResult(outcome: .updated, snapshot: nil, message: "")
+                                }.value
+                                : await RefreshCoordinator.shared.refresh(trigger: .manual, force: true)
                             reload()
                             isRefreshing = false
                             if result.outcome == .failed {
@@ -427,12 +417,12 @@ struct ContentView: View {
                 }
                 .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 8)
-            .frame(minHeight: height, alignment: .top)
+            .padding(.horizontal, AppSpacing.xs)
+            .frame(height: height, alignment: .top)
         } details: {
             InspectorSection(title: "Session details") {
                 let usage = activity?.usage ?? snapshot.currentSession
-                VStack(spacing: 8) {
+                VStack(spacing: AppSpacing.xs) {
                     detail("Reasoning", activity?.reasoningEffort?.capitalized)
                     detail("Recorded events", (activity?.usageHistory).map { $0.count.formatted() })
                     detail("Tools", activity?.toolCalls.map(String.init))
@@ -451,7 +441,7 @@ struct ContentView: View {
                     detail("CLI version", activity?.cliVersion)
                     detail("Approvals", activity?.approvalPolicy)
                     detail("Sandbox", activity?.sandboxMode)
-                }.font(.system(size: 11))
+                }.font(.system(size: AppTypeScale.caption))
             }
         }
     }
@@ -478,22 +468,22 @@ struct ContentView: View {
 
     private var activeSessionsPage: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: AppSpacing.xs) {
                 HStack {
                     Text("Recent chats").font(.system(size: AppTypeScale.sectionTitle, weight: .semibold))
                     Spacer()
                     Text("\(snapshot.sessionActivity.filter { $0.status() == "Working" }.count) working")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                }.padding(.bottom, 4)
+                        .font(.system(size: AppTypeScale.micro)).foregroundStyle(.secondary)
+                }.padding(.bottom, AppSpacing.xxs)
                 if snapshot.sessionActivity.isEmpty {
                     ContentUnavailableView("No recent activity", systemImage: "rectangle.stack",
                         description: Text("Chats appear after the next local refresh."))
                 }
                 ForEach(snapshot.sessionActivity) { session in sessionButton(session) }
                 Button("Browse chat history", systemImage: "clock.arrow.circlepath") { showsSessionHistory = true }
-                    .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
-                    .padding(.top, 8)
-            }.padding(18)
+                    .buttonStyle(.plain).font(.system(size: AppTypeScale.caption)).foregroundStyle(.secondary)
+                    .padding(.top, AppSpacing.xs)
+            }.padding(AppSpacing.md)
         }
     }
 
@@ -503,29 +493,44 @@ struct ContentView: View {
             select(.analysis)
         } label: {
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                     Text(session.displayTitle).fontWeight(.medium).lineLimit(2).help(session.displayTitle)
                     Text(ModelPricingCatalog.displayName(for: session.model))
-                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.system(size: AppTypeScale.caption)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 4) {
+                VStack(alignment: .trailing, spacing: AppSpacing.xxs) {
                     Text(session.usage.total.compactTokenString)
                         .font(.system(size: AppTypeScale.sectionTitle, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                    Text(session.status()).font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(session.status()).font(.system(size: AppTypeScale.micro)).foregroundStyle(.secondary)
                 }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: AppTypeScale.micro, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(12)
-            .appGlassPanel(cornerRadius: 12)
+            .padding(AppSpacing.sm)
+            .appGlassPanel(cornerRadius: AppRadius.control)
         }.buttonStyle(.plain)
             .help("View activity for \(session.displayTitle)")
     }
 
-    private var health: SnapshotHealth { SnapshotHealth(snapshot: snapshot, record: refreshRecord, isRefreshing: isRefreshing) }
+    private func summaryValue(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: AppTypeScale.caption, weight: .medium)).foregroundStyle(.secondary)
+            Text(value).font(.system(size: AppTypeScale.value, weight: .semibold)).monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func resetHelp(_ window: RateLimitWindow?) -> String {
+        guard let window else { return "Not reported" }
+        return "Resets \(window.resetsAt.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    private var health: SnapshotHealth {
+        SnapshotHealth(snapshot: snapshot, record: provider == .codex ? refreshRecord : nil, isRefreshing: isRefreshing)
+    }
 
     private var activityPalette: WidgetStylePalette {
         WidgetStylePalette(primary: .primary, secondary: .secondary,
@@ -539,85 +544,162 @@ struct ContentView: View {
         if let value { HStack { Text(title).foregroundStyle(.secondary); Spacer(); Text(value).lineLimit(1) } }
     }
 
+    /// A bouncier spring than page changes, so the edge snaps back like a released drop.
+    private var liquid: Animation? { reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.62) }
+
     private func revealRail() {
         guard !railOpen else { return }
-        withAnimation(motion) { railOpen = true; stretch = 0 }
+        withAnimation(liquid) { railOpen = true; stretch = 0 }
     }
 
     private func dismissRail() {
         hoveredSection = nil
-        withAnimation(motion) { railOpen = false; stretch = 0 }
+        guard railOpen || stretch != 0 else { return }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1)) { railOpen = false; stretch = 0 }
     }
 
     private func select(_ item: AppSection) {
         guard item != section else { return }
-        withAnimation(motion) { section = item }
+        section = item
         NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
     }
 
     private func reload() {
-        snapshot = SnapshotDisplay.load() ?? snapshot
+        activeProviders = UsageProvider.active()
+        snapshot = SnapshotDisplay.load(provider: provider) ?? (snapshot.provider == provider ? snapshot : .empty(for: provider))
         refreshRecord = BackgroundRefreshAgent.loadRecord()
+    }
+
+    @State private var activeProviders = UsageProvider.active()
+
+    @ViewBuilder private var providerPicker: some View {
+        // A single segment would be noise; the switch appears once a second agent is in use.
+        if activeProviders.count > 1 || provider != .codex {
+        Picker("Source", selection: Binding(get: { provider }, set: { value in
+            provider = value
+            selectedSessionID = nil
+            withAnimation(motion) { reload() }
+            if value != .codex { Task.detached(priority: .userInitiated) { AgentSnapshotRefresh.run(value) } }
+        })) {
+            ForEach(UsageProvider.allCases.filter { activeProviders.contains($0) || $0 == provider }) { source in
+                Text(source == .claude ? "Claude" : source.displayName).tag(source)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .help("Choose which coding agent to show")
+        .accessibilityLabel("Usage source")
+        }
     }
 }
 
+/// Session activity: the area shows the running total, floor bars show when tokens were spent.
+/// Hover reads out one bucket; nothing else is labelled, so the card stays quiet.
 struct SessionUsageChart: View {
     var points: [CodexTokenPoint]
     var accent: Color
-    var showsCaption = true
+    var highlight: Color
     @State private var selectedDate: Date?
 
-    private var selectedPoint: CodexTokenPoint? {
-        guard let selectedDate else { return nil }
-        return points.min { abs($0.date.timeIntervalSince(selectedDate)) < abs($1.date.timeIntervalSince(selectedDate)) }
+    private struct Bucket: Identifiable {
+        var start: Date
+        var end: Date
+        var tokens: Int
+        var cumulative: Int
+        var id: Date { start }
+        var mid: Date { start.addingTimeInterval(end.timeIntervalSince(start) / 2) }
+    }
+
+    private var buckets: [Bucket] {
+        let sorted = points.sorted { $0.date < $1.date }
+        guard let first = sorted.first, let last = sorted.last else { return [] }
+        let span = max(last.date.timeIntervalSince(first.date), 60)
+        let count = min(32, max(8, sorted.count))
+        let width = span / Double(count)
+        var result = (0..<count).map { index in
+            Bucket(start: first.date.addingTimeInterval(Double(index) * width),
+                   end: first.date.addingTimeInterval(Double(index + 1) * width), tokens: 0, cumulative: 0)
+        }
+        var previous = 0
+        for point in sorted {
+            let index = min(count - 1, Int(point.date.timeIntervalSince(first.date) / width))
+            result[index].tokens += max(0, point.totalTokens - previous)
+            previous = max(previous, point.totalTokens)
+            result[index].cumulative = previous
+        }
+        var running = 0
+        for index in result.indices {
+            running = max(running, result[index].cumulative)
+            result[index].cumulative = running
+        }
+        return result
+    }
+
+    private func gap(_ bucket: Bucket) -> TimeInterval { bucket.end.timeIntervalSince(bucket.start) * 0.16 }
+
+    @ChartContentBuilder
+    private func totalMarks(_ bucket: Bucket, share: Double) -> some ChartContent {
+        AreaMark(x: .value("Time", bucket.mid), y: .value("Running total", share))
+            .interpolationMethod(.monotone)
+            .foregroundStyle(LinearGradient(colors: [highlight.opacity(0.32), highlight.opacity(0.02)],
+                                            startPoint: .top, endPoint: .bottom))
+        LineMark(x: .value("Time", bucket.mid), y: .value("Running total", share))
+            .interpolationMethod(.monotone)
+            .foregroundStyle(highlight)
+            .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+    }
+
+    private func spendMark(_ bucket: Bucket, height: Double, dimmed: Bool) -> some ChartContent {
+        RectangleMark(xStart: .value("Start", bucket.start.addingTimeInterval(gap(bucket))),
+                xEnd: .value("End", bucket.end.addingTimeInterval(-gap(bucket))),
+                yStart: .value("Floor", 0.0),
+                yEnd: .value("Tokens", height))
+            .foregroundStyle(accent.opacity(dimmed ? 0.35 : 0.95))
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if showsCaption {
-                HStack {
-                    Text("SESSION ACTIVITY").tracking(1.2)
-                    Spacer()
-                    if let point = selectedPoint {
-                        Text(point.totalTokens.compactTokenString).monospacedDigit()
-                    } else {
-                        Text("\(points.count) recorded events")
-                    }
-                }
-                .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+        let buckets = buckets
+        let peak = Double(max(1, buckets.map(\.tokens).max() ?? 1))
+        let total = Double(max(1, buckets.last?.cumulative ?? 1))
+        let selected = selectedDate.flatMap { date in buckets.first { $0.start <= date && date < $0.end } }
+        Chart {
+            ForEach(buckets) { bucket in
+                // Running total fills the card; per-interval spend sits along the floor.
+                totalMarks(bucket, share: Double(bucket.cumulative) / total)
+                spendMark(bucket, height: bucket.tokens == 0 ? 0 : max(0.02, Double(bucket.tokens) / peak * 0.42),
+                          dimmed: selected != nil && selected?.id != bucket.id)
             }
-            if points.isEmpty {
-                Text("Waiting for recorded token events")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                Chart {
-                    ForEach(points) { point in
-                        AreaMark(x: .value("Time", point.date), y: .value("Tokens", point.totalTokens))
-                            .interpolationMethod(.monotone)
-                            .foregroundStyle(LinearGradient(colors: [accent.opacity(0.22), accent.opacity(0.01)], startPoint: .top, endPoint: .bottom))
-                        LineMark(x: .value("Time", point.date), y: .value("Tokens", point.totalTokens))
-                            .interpolationMethod(.monotone).foregroundStyle(accent).lineStyle(StrokeStyle(lineWidth: 1.8))
-                        if points.count == 1 {
-                            PointMark(x: .value("Time", point.date), y: .value("Tokens", point.totalTokens)).foregroundStyle(accent)
+            if let selected {
+                RuleMark(x: .value("Selected", selected.mid))
+                    .foregroundStyle(Color.primary.opacity(0.25))
+                    .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("+\(selected.tokens.compactTokenString)").font(.system(size: AppTypeScale.label, weight: .semibold)).monospacedDigit()
+                            Text("\(selected.start.formatted(date: .omitted, time: .shortened)) · \(selected.cumulative.compactTokenString) total")
+                                .font(.system(size: AppTypeScale.micro)).foregroundStyle(.secondary).monospacedDigit()
                         }
+                        .padding(.horizontal, AppSpacing.xs).padding(.vertical, AppSpacing.xxs)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: AppRadius.small))
                     }
-                    if let point = selectedPoint {
-                        RuleMark(x: .value("Selected event", point.date))
-                            .foregroundStyle(.secondary.opacity(0.4))
-                    }
-                }
-                .chartXSelection(value: $selectedDate)
-                .chartYAxis(.hidden)
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 3)) { _ in
-                        AxisValueLabel(format: .dateTime.hour().minute()).font(.system(size: 10))
-                    }
-                }
-                .accessibilityLabel("Recorded cumulative session tokens")
-                .accessibilityValue(points.last.map { "\($0.totalTokens.formatted()) tokens across \(points.count) events" } ?? "No events")
+                PointMark(x: .value("Selected", selected.mid), y: .value("Running total", Double(selected.cumulative) / total))
+                    .foregroundStyle(highlight)
+                    .symbolSize(36)
             }
         }
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                AxisValueLabel(format: .dateTime.hour().minute())
+                    .font(.system(size: AppTypeScale.micro))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .chartYScale(domain: 0...1.12)
+        .chartYAxis(.hidden).chartLegend(.hidden)
+        .chartXSelection(value: $selectedDate)
+        .accessibilityLabel("Session token activity")
+        .accessibilityValue(buckets.last.map { "\($0.cumulative.compactTokenString) tokens over \(buckets.count) intervals, busiest interval \(Int(peak).compactTokenString)" } ?? "No events")
     }
 }
 
@@ -627,7 +709,7 @@ struct CompactLimitRow: View {
     var accent: Color
 
     var body: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: AppSpacing.xxs) {
             HStack {
                 Text(title).fontWeight(.medium)
                 Spacer()
@@ -638,7 +720,7 @@ struct CompactLimitRow: View {
                     Text("Awaiting data").foregroundStyle(.secondary)
                 }
             }
-            .font(.system(size: 11))
+            .font(.system(size: AppTypeScale.caption))
             ProgressView(value: window?.isCurrent() == true ? (window?.remainingPercent ?? 0) / 100 : 0)
                 .tint(accent)
         }

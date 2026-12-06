@@ -7,6 +7,7 @@ struct AnalysisView: View {
     @Binding var selection: AnalysisSelection
     var section: AppSection = .analysis
     @State private var hoveredDate: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var hoveredPoint: AnalysisChartPoint? {
         guard let hoveredDate else { return nil }
@@ -37,15 +38,16 @@ struct AnalysisView: View {
     }
 
     private var chartPoints: [AnalysisChartPoint] {
+        let points: [AnalysisChartPoint]
         if selection.measure == .tokens, let accountDays {
-            return AnalysisChartData.points(from: accountDays, period: chartPeriod)
+            points = AnalysisChartData.points(from: accountDays, period: chartPeriod)
+        } else if accountLifetimeWithoutDays {
+            return []
+        } else {
+            points = AnalysisChartData.points(from: summary.days, period: chartPeriod, measure: selection.measure)
         }
-        if accountLifetimeWithoutDays { return [] }
-        return AnalysisChartData.points(
-            from: summary.days,
-            period: chartPeriod,
-            measure: selection.measure
-        )
+        guard let chartRange, chartPeriod != .lifetime, !points.isEmpty else { return points }
+        return AnalysisChartData.filled(points, over: chartRange)
     }
 
     private var accountDays: [AccountUsageDay]? {
@@ -72,7 +74,7 @@ struct AnalysisView: View {
     var body: some View {
         VStack(spacing: 0) {
             AppSectionHeader(section: section) {
-                HStack(spacing: 8) {
+                HStack(spacing: AppSpacing.xs) {
                     Picker("Period", selection: periodBinding) {
                         ForEach(UsagePeriod.allCases) { period in
                             Text(period.title).tag(Optional(period))
@@ -93,21 +95,21 @@ struct AnalysisView: View {
             }
 
             if selection.usesCustomDates {
-                HStack(spacing: 12) {
+                HStack(spacing: AppSpacing.sm) {
                     DatePicker("From", selection: $selection.startDate, in: ...selection.endDate, displayedComponents: .date)
                     DatePicker("To", selection: $selection.endDate, in: selection.startDate...max(selection.startDate, Date()), displayedComponents: .date)
                 }
                 .datePickerStyle(.field)
-                .font(.system(size: 11))
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
+                .font(.system(size: AppTypeScale.caption))
+                .padding(.horizontal, AppSpacing.md)
+                .padding(.vertical, AppSpacing.xs)
             }
 
             MagneticScrollView { height in
                 activityChart(height: max(80, height - 116))
             } details: {
-                    VStack(spacing: 10) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)], spacing: 10) {
+                    VStack(spacing: AppSpacing.xs) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)], spacing: AppSpacing.xs) {
                             modules
                         }
 
@@ -115,35 +117,35 @@ struct AnalysisView: View {
 
                         InspectorSection(title: "More detail") {
                             DisclosureGroup("Token breakdown") {
-                                VStack(spacing: 8) {
+                                VStack(spacing: AppSpacing.xs) {
                                     dataRow("Input", summary.usage.input.compactTokenString)
                                     dataRow("Cached input", summary.usage.cachedInput.compactTokenString)
                                     dataRow("Output", summary.usage.output.compactTokenString)
                                     dataRow("Unpriced lifetime tokens", (snapshot.unpricedTokens ?? 0).compactTokenString)
-                                }.padding(.top, 8)
+                                }.padding(.top, AppSpacing.xs)
                             }
                             DisclosureGroup("Headroom savings") {
                                 if let headroom = snapshot.headroom, headroom.isAvailable {
-                                    VStack(spacing: 8) {
+                                    VStack(spacing: AppSpacing.xs) {
                                         dataRow("Today", headroom.todayTokensSaved.compactTokenString)
                                         dataRow("7 days", headroom.last7DaysTokensSaved.compactTokenString)
                                         dataRow(headroom.trackedPeriodLabel, headroom.lifetimeTokensSaved.compactTokenString)
                                         dataRow("Requests compressed", headroom.lifetimeRequests.formatted())
                                         dataRow("\(headroom.trackedPeriodLabel) API estimate avoided", headroom.costSavedUSD.compactCurrencyString)
-                                    }.padding(.top, 8)
+                                    }.padding(.top, AppSpacing.xs)
                                 } else { Text("No Headroom data recorded").foregroundStyle(.secondary) }
                             }
                             DisclosureGroup("Statistics") {
-                                VStack(spacing: 8) {
+                                VStack(spacing: AppSpacing.xs) {
                                     dataRow("Current streak", "\(snapshot.currentStreak) days")
                                     dataRow("Longest streak", "\(snapshot.longestStreak) days")
                                     dataRow("Peak day", snapshot.peakDay?.usage.total.compactTokenString ?? "—")
                                     dataRow("Peak date", snapshot.peakDay?.date.formatted(date: .abbreviated, time: .omitted) ?? "—")
-                                }.padding(.top, 8)
+                                }.padding(.top, AppSpacing.xs)
                             }
                             DisclosureGroup("Limit history") {
                                 LimitHistoryChart(history: snapshot.rateLimits?.history ?? [], showsFiveHour: snapshot.rateLimits?.showsFiveHour == true)
-                                    .frame(height: 125).padding(.top, 8)
+                                    .frame(height: 125).padding(.top, AppSpacing.xs)
                             }
                         }
                     }
@@ -152,42 +154,77 @@ struct AnalysisView: View {
     }
 
     private func activityChart(height: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: AppSpacing.md) {
+            VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                 Text(hoveredPoint.map { chartPeriod == .lifetime ? "Week of \($0.date.formatted(date: .abbreviated, time: .omitted))" : $0.date.formatted(date: .abbreviated, time: .omitted) }
                     ?? "\(selection.measure == .tokens && (accountDays != nil || accountLifetimeWithoutDays) ? "Account" : "Local") \(periodLabel.lowercased())")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: AppTypeScale.caption, weight: .medium))
                     .foregroundStyle(AppPalette.muted)
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                HStack(alignment: .firstTextBaseline, spacing: AppSpacing.xs) {
                     Text(hoveredPoint.map { exactValue($0.value) } ?? formatted(displayedChartValue))
-                        .font(.system(size: 30, weight: .semibold)).tracking(-0.7)
+                        .font(.system(size: AppTypeScale.display, weight: .semibold)).tracking(-0.7)
                         .monospacedDigit().minimumScaleFactor(0.65).lineLimit(1)
                     Text(selection.measure.title.lowercased())
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(AppPalette.muted)
+                        .font(.system(size: AppTypeScale.label, weight: .medium)).foregroundStyle(AppPalette.muted)
                 }
                 if summary.hasPartialLegacyCoverage {
                     Label("Partial local history · Saved daily totals differ from surviving logs", systemImage: "circle.lefthalf.filled")
-                        .font(.system(size: 11)).foregroundStyle(AppPalette.muted)
+                        .font(.system(size: AppTypeScale.caption)).foregroundStyle(AppPalette.muted)
                 }
                 if selection.measure == .tokens, accountPeriodPending {
                     Label(accountDays == nil ? "Account reporting pending · Showing local logs" : "Account today is pending · Showing reported totals", systemImage: "clock")
-                        .font(.system(size: 11)).foregroundStyle(AppPalette.muted)
+                        .font(.system(size: AppTypeScale.caption)).foregroundStyle(AppPalette.muted)
                 }
             }
-            Chart(chartPoints) { point in
-                BarMark(
-                    x: .value("Period", point.date, unit: chartPeriod == .lifetime ? .weekOfYear : .day),
-                    yStart: .value("Baseline", 0),
-                    yEnd: .value(selection.measure.title, point.value),
-                    width: chartPoints.count == 1 ? .fixed(48) : .ratio(0.68)
-                )
-                .foregroundStyle((hoveredPoint?.id == point.id || (hoveredPoint == nil && isHighlighted(point))) ? AppPalette.accent : AppPalette.chartMuted)
-                .cornerRadius(6)
-                .accessibilityLabel(point.date.formatted(date: .abbreviated, time: .omitted))
-                .accessibilityValue(exactValue(point.value))
+            let points = chartPoints
+            let average = points.isEmpty ? 0 : points.reduce(0) { $0 + $1.value } / Double(points.count)
+            let accent = AppPalette.accent
+            Chart {
+                ForEach(points) { point in
+                    if usesAreaChart {
+                        AreaMark(x: .value("Period", point.date), y: .value(selection.measure.title, point.value))
+                            .interpolationMethod(.monotone)
+                            .foregroundStyle(LinearGradient(colors: [accent.opacity(0.38), accent.opacity(0.02)],
+                                                            startPoint: .top, endPoint: .bottom))
+                        LineMark(x: .value("Period", point.date), y: .value(selection.measure.title, point.value))
+                            .interpolationMethod(.monotone)
+                            .foregroundStyle(accent)
+                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    } else {
+                        BarMark(
+                            x: .value("Period", point.date, unit: chartPeriod == .lifetime ? .weekOfYear : .day),
+                            y: .value(selection.measure.title, point.value),
+                            width: points.count == 1 ? .fixed(48) : .ratio(0.62)
+                        )
+                        .foregroundStyle(LinearGradient(colors: [accent, accent.opacity(0.62)], startPoint: .top, endPoint: .bottom))
+                        .opacity(barOpacity(point))
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 5, topTrailingRadius: 5))
+                        .accessibilityLabel(point.date.formatted(date: .abbreviated, time: .omitted))
+                        .accessibilityValue(exactValue(point.value))
+                    }
+                }
+                if points.count > 2, average > 0 {
+                    RuleMark(y: .value("Average", average))
+                        .foregroundStyle(Color.primary.opacity(0.35))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                        .annotation(position: .overlay, alignment: .trailing) {
+                            Text("avg \(axisLabel(average))")
+                                .font(.system(size: AppTypeScale.micro, weight: .semibold)).monospacedDigit()
+                                .foregroundStyle(AppPalette.muted)
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(.regularMaterial, in: Capsule())
+                        }
+                }
+                if usesAreaChart, let hoveredPoint {
+                    RuleMark(x: .value("Selected", hoveredPoint.date))
+                        .foregroundStyle(Color.primary.opacity(0.25))
+                    PointMark(x: .value("Selected", hoveredPoint.date), y: .value(selection.measure.title, hoveredPoint.value))
+                        .foregroundStyle(accent)
+                        .symbolSize(48)
+                }
             }
             .chartXAxis {
-                if chartPoints.count > 1 {
+                if points.count > 1 {
                     AxisMarks(values: xAxisDates) {
                         AxisValueLabel(format: xAxisFormat)
                             .foregroundStyle(AppPalette.muted)
@@ -195,8 +232,8 @@ struct AnalysisView: View {
                 }
             }
             .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
-                    AxisGridLine().foregroundStyle(AppPalette.chartGrid)
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6)).foregroundStyle(AppPalette.chartGrid)
                     AxisValueLabel {
                         if let value = value.as(Double.self) {
                             Text(axisLabel(value))
@@ -206,8 +243,9 @@ struct AnalysisView: View {
                 }
             }
             .chartPlotStyle { plot in
-                plot.padding(.horizontal, 8)
+                plot.padding(.horizontal, AppSpacing.xs)
             }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: points)
             .frame(height: height)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
@@ -240,8 +278,8 @@ struct AnalysisView: View {
                     .frame(maxWidth: .infinity)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 4)
+        .padding(.horizontal, AppSpacing.xs)
+        .padding(.top, AppSpacing.xxs)
         .onChange(of: selection.period) { hoveredDate = nil }
         .onChange(of: selection.measure) { hoveredDate = nil }
     }
@@ -325,7 +363,7 @@ struct AnalysisView: View {
             Text(title).foregroundStyle(.secondary)
             Spacer(minLength: 8)
             Text(value).monospacedDigit()
-        }.font(.system(size: 11))
+        }.font(.system(size: AppTypeScale.caption))
     }
 
     private var comparisonText: String? {
@@ -366,6 +404,30 @@ struct AnalysisView: View {
 
     private func isHighlighted(_ point: AnalysisChartPoint) -> Bool {
         point.id == chartPoints.last(where: { $0.value > 0 })?.id
+    }
+
+    /// Many weekly points read better as a line than as hairline bars.
+    private var usesAreaChart: Bool { chartPeriod == .lifetime && chartPoints.count > 12 }
+
+    private func barOpacity(_ point: AnalysisChartPoint) -> Double {
+        if let hoveredPoint { return hoveredPoint.id == point.id ? 1 : 0.3 }
+        return isHighlighted(point) ? 1 : 0.72
+    }
+
+    private var chartRange: ClosedRange<Date>? {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        if selection.usesCustomDates {
+            let start = calendar.startOfDay(for: selection.startDate)
+            let end = calendar.startOfDay(for: selection.endDate)
+            return start <= end ? start...end : nil
+        }
+        return switch selection.period {
+        case .today: today...today
+        case .sevenDays: (calendar.date(byAdding: .day, value: -6, to: today) ?? today)...today
+        case .month: (calendar.date(from: calendar.dateComponents([.year, .month], from: today)) ?? today)...today
+        case .lifetime: nil
+        }
     }
 
     private func formatted(_ value: Double) -> String {
@@ -409,6 +471,21 @@ enum AnalysisChartData {
 
     static func points(from days: [AccountUsageDay], period: UsagePeriod, calendar: Calendar = .current) -> [AnalysisChartPoint] {
         grouped(days.map { AnalysisChartPoint(date: $0.date, value: Double($0.tokens)) }, period: period, calendar: calendar)
+    }
+
+    /// One slot per day, so quiet days show as gaps instead of vanishing from the axis.
+    static func filled(_ points: [AnalysisChartPoint], over range: ClosedRange<Date>,
+                       calendar: Calendar = .current) -> [AnalysisChartPoint] {
+        var byDay = Dictionary(points.map { (calendar.startOfDay(for: $0.date), $0.value) }, uniquingKeysWith: +)
+        var day = calendar.startOfDay(for: range.lowerBound)
+        let end = calendar.startOfDay(for: range.upperBound)
+        var result: [AnalysisChartPoint] = []
+        while day <= end, result.count < 400 {
+            result.append(AnalysisChartPoint(date: day, value: byDay.removeValue(forKey: day) ?? 0))
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return result
     }
 
     private static func grouped(_ points: [AnalysisChartPoint], period: UsagePeriod, calendar: Calendar) -> [AnalysisChartPoint] {

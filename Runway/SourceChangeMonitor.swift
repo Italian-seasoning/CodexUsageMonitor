@@ -18,24 +18,36 @@ final class SourceChangeMonitor {
     private var debounceWorkItem: DispatchWorkItem?
     private var isRefreshing = false
     private var refreshPending = false
-    private let codexDirectory: URL
-    private let headroomDirectory: URL
+    private let watchedPaths: [String]
+    private let matches: (String) -> Bool
     private let refresh: @MainActor () async -> Void
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
          headroomDirectory: URL = HeadroomSavingsCollector().ledgerURL.deletingLastPathComponent(),
          refresh: @escaping @MainActor () async -> Void = { _ = await RefreshCoordinator.shared.refreshAfterSourceChange() }) {
-        self.codexDirectory = Self.canonicalDirectory(home.appendingPathComponent(".codex"))
-        self.headroomDirectory = Self.canonicalDirectory(headroomDirectory)
+        let codex = Self.canonicalDirectory(home.appendingPathComponent(".codex")).path
+        let headroom = Self.canonicalDirectory(headroomDirectory).path
+        let roots = [codex + "/sessions", codex + "/archived_sessions", headroom]
+        self.watchedPaths = [codex, headroom]
+        self.matches = { path in
+            path == codex || path == codex + "/session_index.jsonl"
+                || roots.contains(where: { path == $0 || path.hasPrefix($0 + "/") })
+        }
         self.refresh = refresh
+    }
+
+    /// Watches another agent's local history; runs independently of the Codex app being open.
+    init(agent provider: UsageProvider,
+         refresh: (@MainActor () async -> Void)? = nil) {
+        let root = Self.canonicalDirectory(AgentSnapshotRefresh.sourceURL(provider)).path
+        self.watchedPaths = [root]
+        self.matches = { $0 == root || $0.hasPrefix(root + "/") }
+        self.refresh = refresh ?? { _ = await Task.detached(priority: .utility) { AgentSnapshotRefresh.run(provider) }.value }
     }
 
     func start() {
         guard stream == nil else { return }
-        let paths = [
-            codexDirectory.path,
-            headroomDirectory.path,
-        ].filter { FileManager.default.fileExists(atPath: $0) }
+        let paths = watchedPaths.filter { FileManager.default.fileExists(atPath: $0) }
         guard !paths.isEmpty else { return }
 
         var context = FSEventStreamContext(
@@ -107,12 +119,9 @@ final class SourceChangeMonitor {
 
     private func handleEvents(count: Int, paths: UnsafeMutableRawPointer) {
         let paths = paths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
-        let codex = codexDirectory.path
-        let roots = [codex + "/sessions", codex + "/archived_sessions", headroomDirectory.path]
         for index in 0..<count {
             let path = String(cString: paths[index])
-            if path == codex || path == codex + "/session_index.jsonl"
-                || roots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+            if matches(path) {
                 scheduleRefresh()
                 return
             }
