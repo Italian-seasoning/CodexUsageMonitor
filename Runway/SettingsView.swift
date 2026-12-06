@@ -53,6 +53,11 @@ struct SettingsView: View {
                             openAtLogin = LoginItem.isEnabled
                         }))
                         .help("Keeps widgets and the Droppy droplet current. Runway does no work while Codex is closed.")
+                        Toggle("Track Claude Code and OpenCode", isOn: Binding(get: { settingsModel.settings.tracksClaude }, set: { value in
+                            settingsModel.settings.tracksClaude = value
+                            NotificationCenter.default.post(name: .claudeTrackingDidChange, object: nil)
+                        }))
+                        .help("Reads token counts from ~/.claude/projects and OpenCode's local database. Prompts and replies are never stored.")
                         LimitPreferencesView()
                     }
                     HStack {

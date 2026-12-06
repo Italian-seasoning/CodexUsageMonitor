@@ -4,6 +4,7 @@ import Security
 import LocalAuthentication
 import SwiftUI
 import Testing
+import SQLite3
 @testable import Runway
 
 @Test("Install registration keeps the current app and retires duplicate build and backup paths")
@@ -504,4 +505,97 @@ func sessionTimestampsMatchLegacyParser(value: String) throws {
     #expect(snapshot.currentSessionStartedAt == expected)
     #expect(snapshot.lastUpdated == expected)
     #expect(snapshot.lifetime.total == (expected == nil ? 0 : 1))
+}
+
+@Suite("Claude tracking and charts")
+struct ClaudeTrackingTests {
+    @Test("Claude project folders decode to their real folder name")
+    func projectNames() {
+        let existing: Set<String> = ["/Users", "/Users/me", "/Users/me/.t3", "/Users/me/.t3/projects",
+                                     "/Users/me/Developer", "/Users/me/Developer/apple-maps"]
+        let exists = { existing.contains($0) }
+        #expect(ClaudeUsageReader.projectName(encoded: "-Users-me-Developer-apple-maps", exists: exists) == "apple-maps")
+        #expect(ClaudeUsageReader.projectName(encoded: "-Users-me--t3-projects-swift-quiz", exists: exists) == "swift-quiz")
+        #expect(ClaudeUsageReader.projectName(encoded: "plain", exists: exists) == nil)
+    }
+
+    @Test("Claude model IDs read as product names")
+    func modelNames() {
+        #expect(ModelPricingCatalog.displayName(for: "claude-opus-5-5") == "Claude Opus 5.5")
+        #expect(ModelPricingCatalog.displayName(for: "claude-sonnet-4-5-20250929") == "Claude Sonnet 4.5")
+        #expect(ModelPricingCatalog.displayName(for: "gpt-5-codex") == "GPT 5 Codex")
+    }
+
+    @Test("Chart ranges keep a slot for every day")
+    func filledDays() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+        let end = try #require(calendar.date(byAdding: .day, value: 6, to: start))
+        let third = try #require(calendar.date(byAdding: .day, value: 2, to: start))
+        let points = AnalysisChartData.filled([AnalysisChartPoint(date: third, value: 5)], over: start...end, calendar: calendar)
+        #expect(points.count == 7)
+        #expect(points.map(\.value) == [0, 0, 5, 0, 0, 0, 0])
+    }
+
+    @Test("Claude transcripts become a Claude snapshot with session history")
+    func readsTranscript() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let projects = root.appendingPathComponent("projects/-tmp-demo")
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        let session = "11111111-2222-3333-4444-555555555555"
+        let now = Date()
+        let rows = (0..<3).map { index -> String in
+            let stamp = ISO8601DateFormatter().string(from: now.addingTimeInterval(Double(index - 3) * 30))
+            return #"{"type":"assistant","sessionId":"\#(session)","requestId":"r\#(index)","timestamp":"\#(stamp)","message":{"id":"m\#(index)","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":5,"cache_creation_input_tokens":0,"output_tokens":20}}}"#
+        }
+        try (rows.joined(separator: "\n") + "\n").write(to: projects.appendingPathComponent("\(session).jsonl"), atomically: true, encoding: .utf8)
+        let reader = ClaudeUsageReader(projectsDirectory: root.appendingPathComponent("projects"),
+                                       observationsDirectory: root.appendingPathComponent("obs"),
+                                       cacheURL: root.appendingPathComponent("cache.plist"))
+        let snapshot = reader.snapshotResult(now: now).snapshot
+        #expect(snapshot.provider == .claude)
+        #expect(snapshot.lifetime.total == 105)
+        let activity = try #require(snapshot.sessionActivity.first)
+        #expect(activity.usageHistory?.map(\.totalTokens) == [35, 70, 105])
+        #expect(activity.status(at: now) == "Working")
+    }
+
+    @Test("Claude cache writes are priced at the write rate")
+    func claudePricing() throws {
+        let pricing = try #require(ModelPricingCatalog.pricing(for: "claude-opus-5-5"))
+        // 1M fresh input, 1M cache write, 1M cache read, 1M output.
+        let usage = TokenUsage(input: 3_000_000, cachedInput: 1_000_000, output: 1_000_000,
+                               reasoningOutput: 0, total: 4_000_000, cacheCreationInput: 1_000_000)
+        #expect(abs(pricing.estimatedCost(for: usage) - (4 + 5 + 0.2 + 20)) < 0.0001)
+        #expect(ModelPricingCatalog.pricing(for: "gpt-6.2-sol") != nil)
+        #expect(ModelPricingCatalog.pricing(for: "claude-fable-5-2") != nil)
+    }
+
+    @Test("OpenCode assistant messages become an OpenCode snapshot")
+    func readsOpenCode() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".db")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var db: OpaquePointer?
+        #expect(sqlite3_open(url.path, &db) == SQLITE_OK)
+        let now = Date()
+        let millis = Int64(now.addingTimeInterval(-60).timeIntervalSince1970 * 1_000)
+        let sql = """
+            CREATE TABLE session (id TEXT, title TEXT, directory TEXT);
+            CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+            INSERT INTO session VALUES ('ses_1', 'Fix login', '/tmp/demo');
+            INSERT INTO message VALUES ('msg_1', 'ses_1', \(millis), '{"role":"user"}');
+            INSERT INTO message VALUES ('msg_2', 'ses_1', \(millis), '{"role":"assistant","modelID":"claude-sonnet-5-5","time":{"created":\(millis)},"tokens":{"input":100,"output":40,"reasoning":10,"cache":{"read":50,"write":0}}}');
+            INSERT INTO message VALUES ('msg_3', 'ses_1', \(millis), '{"role":"assistant","modelID":"gemma","tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}}');
+            """
+        #expect(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+        let snapshot = try #require(OpenCodeUsageReader(databaseURL: url).snapshot(now: now))
+        #expect(snapshot.provider == .opencode)
+        #expect(snapshot.lifetime.total == 200)
+        #expect(snapshot.sessionActivity.first?.displayTitle == "Fix login")
+        #expect(snapshot.estimatedCostUSD > 0)
+    }
+
 }

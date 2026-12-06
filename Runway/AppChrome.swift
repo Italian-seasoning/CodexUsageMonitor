@@ -55,17 +55,6 @@ enum AppSection: String, CaseIterable, Identifiable {
         }
     }
 
-    var subtitle: String {
-        switch self {
-        case .analysis: "Your current chat and remaining limits"
-        case .history: "Usage over time, API estimates, and savings"
-        case .sessions: "Find a chat and inspect its recorded usage"
-        case .models: "Compare model usage and API estimates"
-        case .widgets: "Desktop widgets"
-        case .settings: "Appearance and monitoring"
-        }
-    }
-
     var symbol: String {
         switch self {
         case .analysis: "waveform.path"
@@ -173,13 +162,7 @@ struct AppSectionHeader<Trailing: View>: View {
     }
 
     private var labels: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(section.title).font(.system(size: AppTypeScale.pageTitle, weight: .semibold))
-            Text(section.subtitle)
-                .font(.system(size: AppTypeScale.caption))
-                .foregroundStyle(AppPalette.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        Text(section.title).font(.system(size: AppTypeScale.pageTitle, weight: .semibold))
     }
 }
 
@@ -568,6 +551,8 @@ final class WorkspaceEffectView: NSVisualEffectView {
 
 enum WorkspaceNavigationGeometry {
     static let width: CGFloat = 58
+    /// Pointer x beyond which an open rail closes again.
+    static let dismissX: CGFloat = 150
     static let rowHeight: CGFloat = 49
     static var height: CGFloat { CGFloat(AppSection.allCases.count) * rowHeight + 14 }
 
@@ -783,26 +768,6 @@ extension View {
                 .glassEffectID("workspace", in: namespace)
         } else {
             overlay { shape.stroke(Color.white.opacity(0.15), lineWidth: 0.7) }
-        }
-    }
-
-    @ViewBuilder
-    func navigationGlass(namespace: Namespace.ID, opaque: Bool) -> some View {
-        if opaque {
-            background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: AppRadius.panel))
-        } else if #available(macOS 26.0, *) {
-            background {
-                RoundedRectangle(cornerRadius: AppRadius.panel)
-                    .fill(AppPalette.windowTint)
-                    .glassEffect(.regular.tint(AppPalette.panelTint).interactive(), in: RoundedRectangle(cornerRadius: AppRadius.panel))
-                    .glassEffectID("navigation", in: namespace)
-                    .glassEffectTransition(.identity)
-            }
-        } else {
-            background {
-                RoundedRectangle(cornerRadius: AppRadius.panel)
-                    .fill(.regularMaterial)
-            }
         }
     }
 

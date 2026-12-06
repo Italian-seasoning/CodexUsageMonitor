@@ -55,6 +55,7 @@ struct CodexUsageSettings: Codable, Equatable, Sendable {
     var phoneNotificationsEnabled: Bool
     var warningThreshold: Int
     var criticalThreshold: Int
+    var tracksClaude = true
 }
 
 struct SettingsLoadResult: Equatable {
@@ -203,6 +204,7 @@ private struct SettingsPayload: Decodable {
         settings.phoneNotificationsEnabled = decode(.phoneNotificationsEnabled, from: container, default: settings.phoneNotificationsEnabled, repairedFields: &repairedFields)
         settings.warningThreshold = decode(.warningThreshold, from: container, default: settings.warningThreshold, repairedFields: &repairedFields)
         settings.criticalThreshold = decode(.criticalThreshold, from: container, default: settings.criticalThreshold, repairedFields: &repairedFields)
+        settings.tracksClaude = decode(.tracksClaude, from: container, default: settings.tracksClaude, repairedFields: &repairedFields)
 
         let warning = settings.warningThreshold.clamped(to: 1...100)
         if warning != settings.warningThreshold {
@@ -230,6 +232,7 @@ private struct SettingsPayload: Decodable {
         case phoneNotificationsEnabled
         case warningThreshold
         case criticalThreshold
+        case tracksClaude
     }
 }
 

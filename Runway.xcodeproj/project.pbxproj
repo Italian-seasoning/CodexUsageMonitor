@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		100000000000000000000101 /* RunwayApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000001 /* RunwayApp.swift */; };
 		100000000000000000000102 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000002 /* ContentView.swift */; };
+		1000000000000000000009F1 /* ClaudeUsageReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1000000000000000000009F0 /* ClaudeUsageReader.swift */; };
 		100000000000000000000103 /* CodexUsageSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000003 /* CodexUsageSnapshot.swift */; };
 		100000000000000000000104 /* RunwayWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000004 /* RunwayWidget.swift */; };
 		100000000000000000000105 /* CodexUsageSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000003 /* CodexUsageSnapshot.swift */; };
@@ -78,6 +79,7 @@
 /* Begin PBXFileReference section */
 		100000000000000000000001 /* RunwayApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunwayApp.swift; sourceTree = "<group>"; };
 		100000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		1000000000000000000009F0 /* ClaudeUsageReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeUsageReader.swift; sourceTree = "<group>"; };
 		100000000000000000000003 /* CodexUsageSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexUsageSnapshot.swift; sourceTree = "<group>"; };
 		100000000000000000000004 /* RunwayWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunwayWidget.swift; sourceTree = "<group>"; };
 		100000000000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -212,6 +214,7 @@
 			isa = PBXGroup;
 			children = (
 				100000000000000000000003 /* CodexUsageSnapshot.swift */,
+				1000000000000000000009F0 /* ClaudeUsageReader.swift */,
 				100000000000000000000008 /* CodexUsageCardView.swift */,
 				100000000000000000000026 /* UsageMetrics.swift */,
 				100000000000000000000028 /* CodexUsageSettings.swift */,
@@ -383,6 +386,7 @@
 				100000000000000000000135 /* SettingsView.swift in Sources */,
 				100000000000000000000136 /* DataHealthView.swift in Sources */,
 				100000000000000000000103 /* CodexUsageSnapshot.swift in Sources */,
+				1000000000000000000009F1 /* ClaudeUsageReader.swift in Sources */,
 				100000000000000000000123 /* UsageMetrics.swift in Sources */,
 				100000000000000000000126 /* CodexUsageSettings.swift in Sources */,
 				100000000000000000000137 /* WidgetConfiguration.swift in Sources */,

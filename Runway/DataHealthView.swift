@@ -18,7 +18,11 @@ struct SnapshotHealth: Equatable {
     init(snapshot: CodexUsageSnapshot, record: BackgroundRefreshRecord?, isRefreshing: Bool) {
         if isRefreshing {
             kind = .refreshing
-            detail = "Reading Codex sources"
+            detail = "Reading \(snapshot.provider.displayName) sources"
+        } else if snapshot.provider != .codex {
+            // Agent snapshots only change when the agent writes, so their age says nothing about freshness.
+            kind = snapshot.hasUsage ? .freshComplete : .noUsage
+            detail = snapshot.hasUsage ? "Updates as \(snapshot.provider.displayName) writes" : "No \(snapshot.provider.displayName) usage found yet"
         } else if record?.outcome == .permissionRequired {
             kind = .permissionRequired
             detail = record?.error ?? "Codex data needs permission"

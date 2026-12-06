@@ -107,7 +107,7 @@ struct LimitPreferencesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AppSpacing.xs) {
             if showsMonitoring {
-            Text("Updates follow local changes while Runway and ChatGPT or Codex are running. Widgets keep their last snapshot after either app quits. You can refresh manually at any time.")
+            Text("Codex updates while ChatGPT or Codex is open. Claude Code and OpenCode update as they write.")
                 .font(.system(size: AppTypeScale.micro))
                 .foregroundStyle(.secondary)
 

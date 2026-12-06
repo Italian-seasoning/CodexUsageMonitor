@@ -5,6 +5,7 @@ import WidgetKit
 
 extension Notification.Name {
     static let codexUsageSnapshotDidChange = Notification.Name("codexUsageSnapshotDidChange")
+    static let claudeTrackingDidChange = Notification.Name("claudeTrackingDidChange")
 }
 
 enum CodexWidgetReloader {
@@ -502,5 +503,46 @@ enum CodexAccountReader {
         return CodexRateLimits(fiveHour: windows.first { $0.windowMinutes == 300 },
             weekly: windows.first { $0.windowMinutes == 10_080 }, history: [], accountObservedAt: now,
             planType: limits["planType"] as? String)
+    }
+}
+
+/// Claude Code and OpenCode keep their own local histories; each gets a snapshot separate from Codex.
+enum AgentSnapshotRefresh {
+    // `tracksClaude` predates OpenCode support and now covers both agents.
+    static var isEnabled: Bool { CodexUsageSettingsStore.load().settings.tracksClaude }
+
+    static func sourceURL(_ provider: UsageProvider) -> URL {
+        provider == .opencode ? OpenCodeUsageReader().databaseURL.deletingLastPathComponent()
+            : ClaudeUsageReader().projectsDirectory
+    }
+
+    /// Returns true when a new snapshot was saved.
+    @discardableResult
+    static func run(_ provider: UsageProvider, force: Bool = false) -> Bool {
+        guard provider != .codex, isEnabled,
+              FileManager.default.fileExists(atPath: sourceURL(provider).path),
+              let lock = RefreshLock.acquire(at: CodexUsageSnapshotStore.refreshLockURL(for: provider),
+                                             timeout: force ? 30 : 0) else { return false }
+        defer { lock.release() }
+        return autoreleasepool {
+            let previous = CodexUsageSnapshotStore.load(provider: provider)
+            let read = provider == .opencode ? OpenCodeUsageReader().snapshot()
+                : ClaudeUsageReader().snapshotResult().snapshot
+            guard var candidate = read, candidate.hasUsage else { return false }
+            candidate.sourceProvider = provider
+            guard SnapshotRefresh.hasSemanticChanges(candidate, from: previous) else { return false }
+            candidate.generatedAt = Date()
+            guard CodexUsageSnapshotStore.save(candidate, provider: provider) else { return false }
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .codexUsageSnapshotDidChange, object: nil)
+            }
+            return true
+        }
+    }
+
+    static func runAll(force: Bool = false) {
+        for provider in [UsageProvider.claude, .opencode] {
+            Task.detached(priority: .utility) { run(provider, force: force) }
+        }
     }
 }

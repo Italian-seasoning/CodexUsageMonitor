@@ -14,7 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var sourceAppObservers: [NSObjectProtocol] = []
     private var wakeObserver: NSObjectProtocol?
     private var dataAccessObserver: NSObjectProtocol?
+    private var claudeObserver: NSObjectProtocol?
     private let sourceChangeMonitor = SourceChangeMonitor()
+    private let agentMonitors = [SourceChangeMonitor(agent: .claude), SourceChangeMonitor(agent: .opencode)]
     private var activationScheduled = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -44,6 +46,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             _ = BackgroundRefreshAgent.uninstall()
         }
         updateSourceMonitoring()
+        updateAgentMonitoring()
+        claudeObserver = NotificationCenter.default.addObserver(forName: .claudeTrackingDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.updateAgentMonitoring()
+            AgentSnapshotRefresh.runAll(force: true)
+        }
         sourceAppObservers = [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification].map { name in
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
                 guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -79,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         sourceChangeMonitor.stop()
+        agentMonitors.forEach { $0.stop() }
         if let compactObserver { NotificationCenter.default.removeObserver(compactObserver) }
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
@@ -123,6 +131,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func requestRefresh(_ trigger: RefreshTrigger) {
         Task { _ = await RefreshCoordinator.shared.refresh(trigger: trigger) }
+        AgentSnapshotRefresh.runAll()
+    }
+
+    private func updateAgentMonitoring() {
+        agentMonitors.forEach { AgentSnapshotRefresh.isEnabled ? $0.start() : $0.stop() }
     }
 
     private func showMainWindowSoon() {

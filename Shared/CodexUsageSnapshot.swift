@@ -2,6 +2,21 @@ import Darwin
 import Foundation
 import CryptoKit
 
+enum UsageProvider: String, Codable, CaseIterable, Identifiable, Sendable {
+    case codex
+    case claude
+    case opencode
+
+    var id: Self { self }
+    var displayName: String {
+        switch self {
+        case .codex: "Codex"
+        case .claude: "Claude Code"
+        case .opencode: "OpenCode"
+        }
+    }
+}
+
 enum JSONLFileReader {
     struct SourceIdentity: Codable, Equatable, Sendable {
         var device: UInt64
@@ -13,6 +28,8 @@ enum JSONLFileReader {
         var prefixDigest: Data
         var endedWithNewline: Bool
         var identity: SourceIdentity
+        var oversizedRows: Bool? = nil
+        var rejectedRows: Int? = nil
     }
 
     enum ReadError: Error, Equatable {
@@ -22,8 +39,7 @@ enum JSONLFileReader {
         case sourceChanged
     }
 
-    // Transcript size must not determine refresh memory. Only a partial row is
-    // carried between fixed-size reads; JSON objects are released after each row.
+    // Content-heavy sources set a row limit; JSON objects are released after each visit.
     @discardableResult
     static func forEachRow(
         at url: URL,
@@ -31,10 +47,13 @@ enum JSONLFileReader {
         offset: UInt64 = 0,
         expectedPrefixDigest: Data? = nil,
         expectedIdentity: SourceIdentity? = nil,
+        maximumRowBytes: Int? = nil,
+        followSymlinks: Bool = true,
         _ visit: ([String: Any]) -> Void
     ) throws -> ReadProgress {
         precondition(chunkSize > 0)
-        let descriptor = Darwin.open(url.path, O_RDONLY | O_NONBLOCK)
+        precondition(maximumRowBytes.map { $0 >= 0 } ?? true)
+        let descriptor = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | (followSymlinks ? 0 : O_NOFOLLOW))
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? handle.close() }
@@ -71,12 +90,28 @@ enum JSONLFileReader {
         }
         guard offset == 0 || lastByte == 10 else { throw ReadError.invalidOffset }
         var pending = Data()
+        var discardingRow = false
+        var oversizedRows = false
+        var rejectedRows = 0
+
+        func append(_ bytes: Data.SubSequence) {
+            guard !discardingRow else { return }
+            if let maximumRowBytes, bytes.count > maximumRowBytes - min(pending.count, maximumRowBytes) {
+                pending.removeAll(keepingCapacity: false)
+                discardingRow = true
+                oversizedRows = true
+            } else {
+                pending.append(contentsOf: bytes)
+            }
+        }
 
         func consume(_ data: Data) {
             autoreleasepool {
-                guard !data.isEmpty,
-                      let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-                else { return }
+                guard data.contains(where: { $0 != 9 && $0 != 13 && $0 != 32 }) else { return }
+                guard let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    rejectedRows = min(1_000_000_000_000, rejectedRows + 1)
+                    return
+                }
                 visit(row)
             }
         }
@@ -87,34 +122,33 @@ enum JSONLFileReader {
             let chunk = try read(through: initialSize)
             var start = chunk.startIndex
             while let newline = chunk[start...].firstIndex(of: 10) {
-                if pending.isEmpty {
-                    consume(chunk.subdata(in: start..<newline))
-                } else {
-                    pending.append(contentsOf: chunk[start..<newline])
-                    consume(pending)
-                    pending = Data()
-                }
+                append(chunk[start..<newline])
+                if !discardingRow { consume(pending) }
+                pending = Data()
+                discardingRow = false
                 start = chunk.index(after: newline)
             }
             if start < chunk.endIndex {
-                pending.append(contentsOf: chunk[start...])
+                append(chunk[start...])
             }
         }
         // Codex may leave a valid final JSON row without a terminating newline.
-        consume(pending)
+        if !discardingRow { consume(pending) }
 
         var final = stat()
         try checkPOSIX(Darwin.fstat(handle.fileDescriptor, &final))
         var path = stat()
         try checkPOSIX(url.withUnsafeFileSystemRepresentation { pointer in
             guard let pointer else { errno = EINVAL; return -1 }
-            return Darwin.fstatat(AT_FDCWD, pointer, &path, 0)
+            return Darwin.fstatat(AT_FDCWD, pointer, &path, followSymlinks ? 0 : AT_SYMLINK_NOFOLLOW)
         })
         guard unchanged(initial, final), unchanged(initial, path) else {
             throw ReadError.sourceChanged
         }
         return ReadProgress(bytesRead: cursor, prefixDigest: Data(hasher.finalize()),
-            endedWithNewline: lastByte == nil || lastByte == 10, identity: identity)
+            endedWithNewline: lastByte == nil || lastByte == 10, identity: identity,
+            oversizedRows: oversizedRows ? true : nil,
+            rejectedRows: rejectedRows > 0 ? rejectedRows : nil)
     }
 
     private static func sourceIdentity(_ value: stat) -> SourceIdentity {
@@ -143,6 +177,7 @@ struct TokenUsage: Codable, Equatable, Hashable, Sendable {
     var output: Int
     var reasoningOutput: Int
     var total: Int
+    var cacheCreationInput: Int? = nil
 
     static let zero = TokenUsage(input: 0, cachedInput: 0, output: 0, reasoningOutput: 0, total: 0)
 
@@ -152,6 +187,9 @@ struct TokenUsage: Codable, Equatable, Hashable, Sendable {
         output += other.output
         reasoningOutput += other.reasoningOutput
         total += other.total
+        if cacheCreationInput != nil || other.cacheCreationInput != nil {
+            cacheCreationInput = (cacheCreationInput ?? 0) + (other.cacheCreationInput ?? 0)
+        }
     }
 
     func delta(since previous: TokenUsage?) -> TokenUsage {
@@ -160,7 +198,8 @@ struct TokenUsage: Codable, Equatable, Hashable, Sendable {
               cachedInput >= previous.cachedInput,
               output >= previous.output,
               reasoningOutput >= previous.reasoningOutput,
-              total >= previous.total
+              total >= previous.total,
+              (cacheCreationInput ?? 0) >= (previous.cacheCreationInput ?? 0)
         else {
             return self
         }
@@ -169,7 +208,8 @@ struct TokenUsage: Codable, Equatable, Hashable, Sendable {
             cachedInput: cachedInput - previous.cachedInput,
             output: output - previous.output,
             reasoningOutput: reasoningOutput - previous.reasoningOutput,
-            total: total - previous.total
+            total: total - previous.total,
+            cacheCreationInput: cacheCreationInput.map { $0 - (previous.cacheCreationInput ?? 0) }
         )
     }
 
@@ -200,11 +240,14 @@ struct ModelUsage: Codable, Equatable, Identifiable, Sendable {
     var usage: TokenUsage
     var turns: Int
     var estimatedCostUSD: Double
+    var sourceProvider: UsageProvider? = nil
+    var reportedCostUSD: Double? = nil
 
     var id: String { model }
 
     var availableCostEstimateUSD: Double? {
-        estimatedCostUSD > 0 || ModelPricingCatalog.pricing(for: model) != nil ? estimatedCostUSD : nil
+        if let reportedCostUSD, reportedCostUSD.isFinite, reportedCostUSD >= 0 { return reportedCostUSD }
+        return estimatedCostUSD > 0 || ModelPricingCatalog.pricing(for: model) != nil ? estimatedCostUSD : nil
     }
 }
 
@@ -239,6 +282,8 @@ struct ModelPricing: Equatable {
     var longCachedInputPerMillion: Double?
     var longOutputPerMillion: Double?
     var longContextThreshold: Int?
+    /// Anthropic bills cache writes above the input rate; OpenAI has no separate write charge.
+    var cacheWritePerMillion: Double? = nil
 
     func estimatedCost(for usage: TokenUsage) -> Double {
         let usesLongContext = longContextThreshold.map { usage.input > $0 } == true
@@ -249,17 +294,32 @@ struct ModelPricing: Equatable {
         let outputRate = usesLongContext ? (longOutputPerMillion ?? outputPerMillion) : outputPerMillion
         let cached = min(usage.cachedInput, usage.input)
         let uncached = max(0, usage.input - cached)
-        return Double(uncached) / 1_000_000 * inputRate
+        let writes = min(usage.cacheCreationInput ?? 0, uncached)
+        return Double(uncached - writes) / 1_000_000 * inputRate
+            + Double(writes) / 1_000_000 * (cacheWritePerMillion ?? inputRate)
             + Double(cached) / 1_000_000 * cachedRate
             + Double(usage.output) / 1_000_000 * outputRate
     }
 }
 
 enum ModelPricingCatalog {
-    static let version = "OpenAI Standard API · verified 2026-10-14"
+    static let version = "OpenAI and Anthropic standard API · checked 2026-12-06"
     static let sourceURL = "https://developers.openai.com/api/docs/pricing"
 
+    private static func claude(_ input: Double, cached: Double, write: Double, output: Double) -> ModelPricing {
+        ModelPricing(inputPerMillion: input, cachedInputPerMillion: cached, outputPerMillion: output,
+                     longInputPerMillion: nil, longCachedInputPerMillion: nil, longOutputPerMillion: nil,
+                     longContextThreshold: nil, cacheWritePerMillion: write)
+    }
+
     private static let prices: [String: ModelPricing] = [
+        "gpt-6.2-astra": ModelPricing(inputPerMillion: 8, cachedInputPerMillion: 0.4, outputPerMillion: 40, longInputPerMillion: 16, longCachedInputPerMillion: 0.8, longOutputPerMillion: 60, longContextThreshold: 272_000),
+        "gpt-6.2-sol": ModelPricing(inputPerMillion: 2, cachedInputPerMillion: 0.1, outputPerMillion: 10, longInputPerMillion: 4, longCachedInputPerMillion: 0.2, longOutputPerMillion: 15, longContextThreshold: 272_000),
+        "gpt-6.1-terra": ModelPricing(inputPerMillion: 1, cachedInputPerMillion: 0.05, outputPerMillion: 5, longInputPerMillion: 2, longCachedInputPerMillion: 0.1, longOutputPerMillion: 7.5, longContextThreshold: 272_000),
+        "claude-fable-5-2": claude(8, cached: 0.2, write: 10, output: 40),
+        "claude-opus-5-5": claude(4, cached: 0.2, write: 5, output: 20),
+        "claude-sonnet-5-5": claude(2, cached: 0.1, write: 2.5, output: 10),
+        "claude-haiku-5-5": claude(0.1, cached: 0.01, write: 0.125, output: 0.5),
         // Uses the monitor's existing 272K context boundary for API-equivalent estimates.
         "gpt-6.1-sol": ModelPricing(inputPerMillion: 2, cachedInputPerMillion: 0.1, outputPerMillion: 10, longInputPerMillion: 4, longCachedInputPerMillion: 0.2, longOutputPerMillion: 15, longContextThreshold: 272_000),
         "gpt-6-astra": ModelPricing(inputPerMillion: 10, cachedInputPerMillion: 1, outputPerMillion: 50, longInputPerMillion: 20, longCachedInputPerMillion: 2, longOutputPerMillion: 75, longContextThreshold: 272_000),
@@ -285,6 +345,13 @@ enum ModelPricingCatalog {
 
     static func displayName(for model: String?) -> String {
         guard let model, !model.isEmpty else { return "Unknown model" }
+        if model.hasPrefix("claude-") {
+            // claude-opus-5-5 → Claude Opus 5.5; a trailing date stamp is dropped.
+            let parts = model.split(separator: "-").map(String.init).filter { !($0.count == 8 && $0.allSatisfy(\.isNumber)) }
+            let words = parts.prefix { !$0.allSatisfy(\.isNumber) }.map { $0.capitalized }
+            let version = parts.drop { !$0.allSatisfy(\.isNumber) }.joined(separator: ".")
+            return (words + (version.isEmpty ? [] : [version])).joined(separator: " ")
+        }
         return model
             .replacingOccurrences(of: "gpt-", with: "GPT ")
             .replacingOccurrences(of: "-", with: " ")
@@ -453,6 +520,9 @@ struct CodexSessionActivity: Codable, Equatable, Identifiable, Sendable {
     var contextTokens: Int? = nil
     var contextWindow: Int? = nil
     var usageHistory: [CodexTokenPoint]? = nil
+    var startedAt: Date? = nil
+    var estimatedCostUSD: Double? = nil
+    var lastRequestCostUSD: Double? = nil
 
     var displayTitle: String { title ?? project ?? "Session \(id.prefix(8))" }
 
@@ -514,6 +584,43 @@ enum CodexSessionNames {
     }
 }
 
+/// Collection diagnostics only; never source paths or transcript content.
+struct UsageSourceCoverage: Codable, Equatable {
+    var importedFiles: Int = 0
+    var unavailableFiles: Int = 0
+    var rejectedRows: Int = 0
+    var filesWithOversizedRows: Int = 0
+    var scanLimitReached: Bool = false
+    var sampleLimitReached: Bool = false
+
+    var isPartial: Bool {
+        unavailableFiles != 0 || rejectedRows != 0 || filesWithOversizedRows != 0
+            || scanLimitReached || sampleLimitReached
+    }
+}
+
+extension UsageSourceCoverage {
+    private enum CodingKeys: String, CodingKey {
+        case importedFiles, unavailableFiles, rejectedRows, filesWithOversizedRows
+        case scanLimitReached, sampleLimitReached
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        importedFiles = try values.decodeIfPresent(Int.self, forKey: .importedFiles) ?? 0
+        unavailableFiles = try values.decodeIfPresent(Int.self, forKey: .unavailableFiles) ?? 0
+        rejectedRows = try values.decodeIfPresent(Int.self, forKey: .rejectedRows) ?? 0
+        filesWithOversizedRows = try values.decodeIfPresent(Int.self, forKey: .filesWithOversizedRows) ?? 0
+        scanLimitReached = try values.decodeIfPresent(Bool.self, forKey: .scanLimitReached) ?? false
+        sampleLimitReached = try values.decodeIfPresent(Bool.self, forKey: .sampleLimitReached) ?? false
+        guard [importedFiles, unavailableFiles, rejectedRows, filesWithOversizedRows]
+            .allSatisfy({ (0...1_000_000_000_000).contains($0) }) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                debugDescription: "Invalid source coverage count"))
+        }
+    }
+}
+
 struct CodexUsageSnapshot: Codable, Equatable {
     var currentSession: TokenUsage
     var lifetime: TokenUsage
@@ -525,6 +632,7 @@ struct CodexUsageSnapshot: Codable, Equatable {
     var activityDays: [DailyUsage]
     var generatedAt: Date? = nil
     var sourceReadPending: Bool? = nil
+    var sourceCoverage: UsageSourceCoverage? = nil
     var sessionCount: Int? = nil
     var turnCount: Int? = nil
     var currentSessionTurns: Int? = nil
@@ -548,6 +656,29 @@ struct CodexUsageSnapshot: Codable, Equatable {
     var recentSessions: [CodexSessionSummary] = []
     var sessionActivity: [CodexSessionActivity] = []
     var appearanceTheme: String? = nil
+    var sourceProvider: UsageProvider? = nil
+    var reportedCostUSD: Double? = nil
+
+    var provider: UsageProvider { sourceProvider ?? .codex }
+    var availableCostUSD: Double? {
+        if let reportedCostUSD, reportedCostUSD.isFinite, reportedCostUSD >= 0 { return reportedCostUSD }
+        let models = modelUsage ?? []
+        if ((unpricedTokens ?? 0) > 0 || models.contains { $0.availableCostEstimateUSD == nil }),
+           !models.contains(where: { $0.availableCostEstimateUSD != nil }), estimatedCostUSD == 0 {
+            return nil
+        }
+        return estimatedCostUSD
+    }
+    var costLabel: String {
+        if provider == .claude, reportedCostUSD != nil { return "Session-reported API cost" }
+        return availableCostUSD == nil ? "Unavailable" : "Local API-equivalent estimate"
+    }
+
+    static func empty(for provider: UsageProvider) -> Self {
+        var snapshot = empty
+        snapshot.sourceProvider = provider == .codex ? nil : provider
+        return snapshot
+    }
 
     static let empty = CodexUsageSnapshot(
         currentSession: .zero,
@@ -592,6 +723,7 @@ extension CodexUsageSnapshot {
         case activityDays
         case generatedAt
         case sourceReadPending
+        case sourceCoverage
         case sessionCount
         case turnCount
         case currentSessionTurns
@@ -615,6 +747,8 @@ extension CodexUsageSnapshot {
         case recentSessions
         case sessionActivity
         case appearanceTheme
+        case sourceProvider
+        case reportedCostUSD
     }
 
     init(from decoder: Decoder) throws {
@@ -629,6 +763,7 @@ extension CodexUsageSnapshot {
         activityDays = try values.decode([DailyUsage].self, forKey: .activityDays)
         generatedAt = try values.decodeIfPresent(Date.self, forKey: .generatedAt)
         sourceReadPending = try values.decodeIfPresent(Bool.self, forKey: .sourceReadPending)
+        sourceCoverage = try values.decodeIfPresent(UsageSourceCoverage.self, forKey: .sourceCoverage)
         sessionCount = try values.decodeIfPresent(Int.self, forKey: .sessionCount)
         turnCount = try values.decodeIfPresent(Int.self, forKey: .turnCount)
         currentSessionTurns = try values.decodeIfPresent(Int.self, forKey: .currentSessionTurns)
@@ -652,6 +787,8 @@ extension CodexUsageSnapshot {
         recentSessions = try values.decodeIfPresent([CodexSessionSummary].self, forKey: .recentSessions) ?? []
         sessionActivity = try values.decodeIfPresent([CodexSessionActivity].self, forKey: .sessionActivity) ?? []
         appearanceTheme = try values.decodeIfPresent(String.self, forKey: .appearanceTheme)
+        sourceProvider = try values.decodeIfPresent(UsageProvider.self, forKey: .sourceProvider)
+        reportedCostUSD = try values.decodeIfPresent(Double.self, forKey: .reportedCostUSD)
     }
 }
 
@@ -1173,6 +1310,7 @@ extension CodexUsageSnapshot {
 
     var hasUsage: Bool {
         lifetime.hasUsage || accountLifetimeTokens != nil || headroom?.isAvailable == true
+            || provider != .codex && (rateLimits?.fiveHour != nil || rateLimits?.weekly != nil || availableCostUSD != nil)
     }
 
     var cachedHeadroomActivity: HeadroomActivity? {
@@ -1431,6 +1569,18 @@ struct CodexUsageReader {
             let session = sessionByID[id]
             activity.usage = session?.total ?? .zero
             activity.requests = session?.samples.count ?? 0
+            activity.startedAt = session?.startedAt ?? session?.samples.map(\.timestamp).min()
+            if let samples = session?.samples, !samples.isEmpty {
+                let costs = samples.map { sample in
+                    ModelPricingCatalog.pricing(for: sample.model)?.estimatedCost(for: sample.usage)
+                }
+                activity.estimatedCostUSD = costs.allSatisfy { $0 != nil }
+                    ? costs.compactMap { $0 }.reduce(0, +) : nil
+                if let last = session?.latestSample {
+                    activity.lastRequestCostUSD = ModelPricingCatalog.pricing(for: last.model)?.estimatedCost(for: last.usage)
+                    activity.model = activity.model ?? last.model
+                }
+            }
             activity.contextTokens = session?.latestSample?.contextTokens
             activity.contextWindow = activity.contextWindow ?? session?.latestSample?.contextWindow
             var total = 0
@@ -1441,7 +1591,11 @@ struct CodexUsageReader {
             activity.usageHistory = Dictionary(grouping: points, by: \.date).compactMap { $0.value.last }
                 .sorted { $0.date < $1.date }.suffix(120).map { $0 }
             return activity
-        }.sorted { ($0.observedAt ?? .distantPast) > ($1.observedAt ?? .distantPast) }
+        }.sorted {
+            let lhs = $0.observedAt ?? .distantPast
+            let rhs = $1.observedAt ?? .distantPast
+            return lhs == rhs ? $0.id < $1.id : lhs > rhs
+        }
 
         return (CodexUsageSnapshot(
             currentSession: newest?.total ?? .zero,
@@ -1471,7 +1625,7 @@ struct CodexUsageReader {
             pricingVersion: ModelPricingCatalog.version,
             rateLimits: rateLimits,
             recentSessions: recentSessions,
-            sessionActivity: Array(latestActivity.prefix(12))
+            sessionActivity: latestActivity
         ), read.sourceReadPending)
     }
 
@@ -2229,19 +2383,33 @@ enum CodexUsageSnapshotStore {
     static let settingsV2URL = dataDirectoryURL.appendingPathComponent("settings-v2.json")
     static let readerCacheURL = dataDirectoryURL.appendingPathComponent("reader-cache.plist")
     static let legacyReaderCacheURL = dataDirectoryURL.appendingPathComponent("reader-cache.json")
+    static let claudeReaderCacheURL = dataDirectoryURL.appendingPathComponent("claude-reader-cache.plist")
     static let backgroundStatusURL = dataDirectoryURL.appendingPathComponent("background-status.json")
     static let refreshLockURL = dataDirectoryURL.appendingPathComponent("refresh.lock")
     static let legacyHistoryURL = dataDirectoryURL.appendingPathComponent("legacy-history.json")
 
     private static let dataDirectoryURL = WidgetDataBridge.currentDirectoryURL
 
-    static func load() -> CodexUsageSnapshot? {
-        let local = decodeSnapshot(at: snapshotURL)
-        let appURL = WidgetDataBridge.appDirectoryURL.appendingPathComponent("snapshot.json")
+    static func snapshotURL(for provider: UsageProvider) -> URL {
+        provider == .codex ? snapshotURL : dataDirectoryURL.appendingPathComponent("\(provider.rawValue)-snapshot.json")
+    }
+
+    static func backgroundStatusURL(for provider: UsageProvider) -> URL {
+        provider == .codex ? backgroundStatusURL : dataDirectoryURL.appendingPathComponent("\(provider.rawValue)-background-status.json")
+    }
+
+    static func refreshLockURL(for provider: UsageProvider) -> URL {
+        provider == .codex ? refreshLockURL : dataDirectoryURL.appendingPathComponent("\(provider.rawValue)-refresh.lock")
+    }
+
+    static func load(provider: UsageProvider = .codex) -> CodexUsageSnapshot? {
+        let name = snapshotURL(for: provider).lastPathComponent
+        let local = decodeSnapshot(at: snapshotURL(for: provider))
+        let appURL = WidgetDataBridge.appDirectoryURL.appendingPathComponent(name)
         // In the widget, prefer the app's own copy when it is newer.
-        guard appURL != snapshotURL, let app = decodeSnapshot(at: appURL) else { return local }
-        guard let local else { return app }
-        return (app.generatedAt ?? .distantPast) > (local.generatedAt ?? .distantPast) ? app : local
+        let app = appURL == snapshotURL(for: provider) ? nil : decodeSnapshot(at: appURL)
+        let newest = [local, app].compactMap { $0 }.max { ($0.generatedAt ?? .distantPast) < ($1.generatedAt ?? .distantPast) }
+        return newest?.provider == provider ? newest : nil
     }
 
     private static func decodeSnapshot(at url: URL) -> CodexUsageSnapshot? {
@@ -2259,12 +2427,14 @@ enum CodexUsageSnapshotStore {
     }
 
     @discardableResult
-    static func save(_ snapshot: CodexUsageSnapshot) -> Bool {
+    static func save(_ snapshot: CodexUsageSnapshot, provider: UsageProvider = .codex) -> Bool {
+        guard snapshot.provider == provider else { return false }
+        let snapshotURL = snapshotURL(for: provider)
         do {
             try FileManager.default.createDirectory(at: snapshotURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(snapshot)
             try data.write(to: snapshotURL, options: .atomic)
-            return load()?.generatedAt == snapshot.generatedAt
+            return load(provider: provider)?.generatedAt == snapshot.generatedAt
         } catch {
             return false
         }
