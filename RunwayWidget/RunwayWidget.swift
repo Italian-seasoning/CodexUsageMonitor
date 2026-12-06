@@ -22,12 +22,13 @@ struct CodexUsageProvider: TimelineProvider {
     }
 
     private func entry(at date: Date, family: WidgetFamily) -> CodexUsageEntry {
-        CodexUsageEntry(
+        let configuration = DesktopWidgetConfigurationsStore.load()
+            .configuration(for: family.desktopWidgetSize)
+            .normalized()
+        return CodexUsageEntry(
             date: date,
-            snapshot: CodexUsageSnapshotStore.load() ?? .empty,
-            configuration: DesktopWidgetConfigurationsStore.load()
-                .configuration(for: family.desktopWidgetSize)
-                .normalized()
+            snapshot: CodexUsageSnapshotStore.load(provider: configuration.provider) ?? .empty(for: configuration.provider),
+            configuration: configuration
         )
     }
 }

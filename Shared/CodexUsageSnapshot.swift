@@ -2551,3 +2551,18 @@ extension Double {
         return String(format: "$%.2f", self)
     }
 }
+
+extension CodexUsageSnapshot {
+    /// Recorded usage within the last week.
+    func isRecentlyUsed(now: Date = .now) -> Bool {
+        lastUpdated.map { now.timeIntervalSince($0) < 7 * 86_400 } == true
+    }
+}
+
+extension UsageProvider {
+    /// Codex always; Claude Code and OpenCode only while they are actually in use,
+    /// so an agent tried once does not clutter the window, widgets or menu bar.
+    static func active(now: Date = .now) -> [UsageProvider] {
+        allCases.filter { $0 == .codex || CodexUsageSnapshotStore.load(provider: $0)?.isRecentlyUsed(now: now) == true }
+    }
+}

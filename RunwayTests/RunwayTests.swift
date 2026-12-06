@@ -598,4 +598,44 @@ struct ClaudeTrackingTests {
         #expect(snapshot.estimatedCostUSD > 0)
     }
 
+
+    @Test("Agents count as active only with usage in the last week")
+    func recentUse() {
+        let now = Date()
+        var snapshot = CodexUsageSnapshot.empty(for: .opencode)
+        #expect(!snapshot.isRecentlyUsed(now: now))
+        snapshot.lastUpdated = now.addingTimeInterval(-8 * 86_400)
+        #expect(!snapshot.isRecentlyUsed(now: now))
+        snapshot.lastUpdated = now.addingTimeInterval(-3600)
+        #expect(snapshot.isRecentlyUsed(now: now))
+    }
+
+    @Test("Widget settings saved before agent sources still decode as Codex")
+    func widgetSourceDecoding() throws {
+        var configuration = DesktopWidgetConfigurations.defaults().small
+        let legacy = try JSONEncoder().encode(configuration)
+        #expect(try JSONDecoder().decode(WidgetDisplayConfiguration.self, from: legacy).provider == .codex)
+        configuration.provider = .claude
+        let saved = try JSONDecoder().decode(WidgetDisplayConfiguration.self, from: JSONEncoder().encode(configuration))
+        #expect(saved.provider == .claude)
+    }
+
+    @Test("Agent widgets name their source")
+    func widgetEyebrow() {
+        var snapshot = CodexUsageSnapshot.empty(for: .claude)
+        snapshot.generatedAt = .now
+        let content = WidgetFamilySemanticBuilder.content(snapshot: snapshot,
+            configuration: DesktopWidgetConfigurations.defaults().medium)
+        #expect(content.eyebrow.hasPrefix("Claude Code · "))
+        var limitsFirst = DesktopWidgetConfigurations.defaults().medium
+        limitsFirst.family = .dashboard
+        limitsFirst.dashboardArrangement = .limitsFirst
+        let dashboard = WidgetFamilySemanticBuilder.content(snapshot: snapshot, configuration: limitsFirst)
+        #expect(!dashboard.heroLabel.contains("Weekly"))
+        #expect(!dashboard.secondaryValues.contains { $0.label == "Weekly left" })
+        let codex = WidgetFamilySemanticBuilder.content(snapshot: .empty,
+            configuration: DesktopWidgetConfigurations.defaults().medium)
+        #expect(!codex.eyebrow.contains("Codex ·"))
+    }
+
 }

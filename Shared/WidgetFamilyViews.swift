@@ -7,6 +7,18 @@ enum WidgetFamilySemanticBuilder {
         now: Date = .now,
         calendar: Calendar = .current
     ) -> WidgetSemanticContent {
+        var content = codexContent(snapshot: snapshot, configuration: configuration, now: now, calendar: calendar)
+        // Name the agent on anything that is not Codex, the app's original source.
+        if snapshot.provider != .codex { content.eyebrow = "\(snapshot.provider.displayName) · \(content.eyebrow)" }
+        return content
+    }
+
+    private static func codexContent(
+        snapshot: CodexUsageSnapshot,
+        configuration: WidgetDisplayConfiguration,
+        now: Date,
+        calendar: Calendar
+    ) -> WidgetSemanticContent {
         let configuration = configuration.normalized()
         let summary = snapshot.summary(for: configuration.period, calendar: calendar, now: now)
         let accountDays = snapshot.accountDays(for: configuration.period, calendar: calendar, now: now)
@@ -167,6 +179,10 @@ enum WidgetFamilySemanticBuilder {
         tokenFreshness: WidgetFreshness,
         now: Date
     ) -> WidgetSemanticContent {
+        // Claude Code and OpenCode report no allowance locally; lead with usage and drop the empty meter.
+        let noLimits = snapshot.provider != .codex && snapshot.rateLimits?.weekly == nil
+        var configuration = configuration
+        if noLimits { configuration.dashboardArrangement = .balanced }
         let weeklyWindow = snapshot.rateLimits?.weekly.flatMap { $0.isCurrent(at: now) ? $0 : nil }
         let weeklyRemaining = weeklyWindow?.remainingPercent
         let partialLocalHistory = !accountSource && summary.hasPartialLegacyCoverage
@@ -179,7 +195,7 @@ enum WidgetFamilySemanticBuilder {
         switch configuration.dashboardArrangement {
         case .balanced:
             hero = usage
-            values = [limits, cost, model]
+            values = noLimits ? [cost, model] : [limits, cost, model]
         case .limitsFirst:
             hero = limits
             values = [usage, cost, model]

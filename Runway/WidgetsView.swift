@@ -85,7 +85,7 @@ struct WidgetsView: View {
                     CodexWidgetStyleBackground(style: currentConfiguration.style,
                         theme: currentConfiguration.theme, monochrome: currentConfiguration.theme == .monochrome)
                 }
-                CodexWidgetFamilyView(snapshot: snapshot, configuration: currentConfiguration,
+                CodexWidgetFamilyView(snapshot: previewSnapshot, configuration: currentConfiguration,
                     size: selectedSize.cardSize, monochrome: currentConfiguration.theme == .monochrome)
             }
             .frame(width: frame.width, height: frame.height)
@@ -99,7 +99,7 @@ struct WidgetsView: View {
 
     private var preview: some View {
         DesktopWidgetPreview(
-            snapshot: snapshot,
+            snapshot: previewSnapshot,
             configuration: currentConfiguration,
             size: selectedSize,
             wallpaper: wallpaper,
@@ -140,6 +140,17 @@ struct WidgetsView: View {
 
     private var contentControls: some View {
         InspectorSection(title: "Content") {
+                let sources = UsageProvider.active().filter { $0 != currentConfiguration.provider } + [currentConfiguration.provider]
+                if sources.count > 1 {
+                    LabeledContent("Source") {
+                        Picker("Source", selection: configurationBinding(\WidgetDisplayConfiguration.provider)) {
+                            ForEach(UsageProvider.allCases.filter(sources.contains)) { Text($0.displayName).tag($0) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 165)
+                    }
+                }
+
                 LabeledContent("Widget") {
                     Picker("Widget", selection: configurationBinding(\WidgetDisplayConfiguration.family)) {
                         ForEach(CodexWidgetFamily.allCases) { family in
@@ -261,6 +272,12 @@ struct WidgetsView: View {
                     .buttonStyle(.borderless)
                 }
         }
+    }
+
+    private var previewSnapshot: CodexUsageSnapshot {
+        let provider = currentConfiguration.provider
+        return snapshot.provider == provider ? snapshot
+            : SnapshotDisplay.load(provider: provider) ?? .empty(for: provider)
     }
 
     private var currentConfiguration: WidgetDisplayConfiguration {

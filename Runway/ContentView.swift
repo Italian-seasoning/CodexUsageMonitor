@@ -565,26 +565,32 @@ struct ContentView: View {
     }
 
     private func reload() {
+        activeProviders = UsageProvider.active()
         snapshot = SnapshotDisplay.load(provider: provider) ?? (snapshot.provider == provider ? snapshot : .empty(for: provider))
         refreshRecord = BackgroundRefreshAgent.loadRecord()
     }
 
-    private var providerPicker: some View {
+    @State private var activeProviders = UsageProvider.active()
+
+    @ViewBuilder private var providerPicker: some View {
+        // A single segment would be noise; the switch appears once a second agent is in use.
+        if activeProviders.count > 1 || provider != .codex {
         Picker("Source", selection: Binding(get: { provider }, set: { value in
             provider = value
             selectedSessionID = nil
             withAnimation(motion) { reload() }
             if value != .codex { Task.detached(priority: .userInitiated) { AgentSnapshotRefresh.run(value) } }
         })) {
-            Text("Codex").tag(UsageProvider.codex)
-            Text("Claude").tag(UsageProvider.claude)
-            Text("OpenCode").tag(UsageProvider.opencode)
+            ForEach(UsageProvider.allCases.filter { activeProviders.contains($0) || $0 == provider }) { source in
+                Text(source == .claude ? "Claude" : source.displayName).tag(source)
+            }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
         .help("Choose which coding agent to show")
         .accessibilityLabel("Usage source")
+        }
     }
 }
 

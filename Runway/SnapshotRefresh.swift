@@ -533,11 +533,27 @@ enum AgentSnapshotRefresh {
             guard SnapshotRefresh.hasSemanticChanges(candidate, from: previous) else { return false }
             candidate.generatedAt = Date()
             guard CodexUsageSnapshotStore.save(candidate, provider: provider) else { return false }
+            reloadWidgetsIfShowing(provider)
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: .codexUsageSnapshotDidChange, object: nil)
             }
             return true
         }
+    }
+
+    private static let reloadLock = NSLock()
+    nonisolated(unsafe) private static var lastWidgetReload: Date?
+
+    /// Agents write after every reply; WidgetKit budgets reloads, so ask at most once a minute.
+    static func reloadWidgetsIfShowing(_ provider: UsageProvider, now: Date = .now) {
+        let configurations = DesktopWidgetConfigurationsStore.load()
+        guard [configurations.small, configurations.medium, configurations.large].contains(where: { $0.provider == provider })
+        else { return }
+        reloadLock.lock()
+        defer { reloadLock.unlock() }
+        guard lastWidgetReload.map({ now.timeIntervalSince($0) >= 60 }) != false else { return }
+        lastWidgetReload = now
+        CodexWidgetReloader.reloadAll()
     }
 
     static func runAll(force: Bool = false) {

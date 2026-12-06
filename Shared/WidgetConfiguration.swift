@@ -85,7 +85,8 @@ enum WidgetDataBridge {
             let fileManager = FileManager.default
             try fileManager.createDirectory(at: extensionDirectoryURL, withIntermediateDirectories: true)
 
-            for name in ["snapshot.json", "desktop-widgets.json", "widget-appearance.json"] {
+            for name in ["snapshot.json", "claude-snapshot.json", "opencode-snapshot.json",
+                         "desktop-widgets.json", "widget-appearance.json"] {
                 let source = currentDirectoryURL.appendingPathComponent(name)
                 guard fileManager.fileExists(atPath: source.path) else { continue }
                 try syncFile(from: source, to: extensionDirectoryURL.appendingPathComponent(name))
@@ -238,6 +239,13 @@ struct WidgetDisplayConfiguration: Codable, Equatable, Sendable {
     var period: UsagePeriod
     var dashboardArrangement: DashboardArrangement
     var background: WidgetBackgroundMode? = nil
+    /// nil means Codex, so configurations saved before Claude and OpenCode support still decode.
+    var source: UsageProvider? = nil
+
+    var provider: UsageProvider {
+        get { source ?? .codex }
+        set { source = newValue == .codex ? nil : newValue }
+    }
 
     var backgroundMode: WidgetBackgroundMode {
         get { background ?? .styled }

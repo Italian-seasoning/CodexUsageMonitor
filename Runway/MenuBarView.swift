@@ -34,6 +34,8 @@ final class MenuBarSnapshotModel: ObservableObject {
     @Published private(set) var snapshot = CodexUsageSnapshotStore.load() ?? .empty
     @Published private(set) var isRefreshing = false
     @Published private(set) var refreshRecord = BackgroundRefreshAgent.loadRecord()
+    /// Claude Code and OpenCode snapshots, only for agents used in the last week.
+    @Published private(set) var agents = MenuBarSnapshotModel.loadAgents()
     private var observation: AnyCancellable?
 
     init() {
@@ -49,6 +51,11 @@ final class MenuBarSnapshotModel: ObservableObject {
     func reload() {
         snapshot = CodexUsageSnapshotStore.load() ?? snapshot
         refreshRecord = BackgroundRefreshAgent.loadRecord()
+        agents = Self.loadAgents()
+    }
+
+    private static func loadAgents() -> [CodexUsageSnapshot] {
+        UsageProvider.active().filter { $0 != .codex }.compactMap { CodexUsageSnapshotStore.load(provider: $0) }
     }
 
     func refresh() {
@@ -56,6 +63,9 @@ final class MenuBarSnapshotModel: ObservableObject {
         isRefreshing = true
         Task {
             _ = await RefreshCoordinator.shared.refresh(trigger: .manual, force: true)
+            for agent in agents.map(\.provider) {
+                _ = await Task.detached(priority: .userInitiated) { AgentSnapshotRefresh.run(agent, force: true) }.value
+            }
             reload()
             isRefreshing = false
         }
@@ -196,12 +206,16 @@ struct CodexMenuBarView: View {
                 Divider()
                 let usage = activity?.usage ?? model.snapshot.currentSession
                 HStack {
+                    if !model.agents.isEmpty { Text("Codex").fontWeight(.medium) }
                     Text("\(usage.total.compactTokenString) tokens").fontWeight(.semibold)
                     Spacer()
                     Text(ModelPricingCatalog.displayName(for: activity?.model ?? model.snapshot.currentModel))
                         .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 .font(.system(size: AppTypeScale.caption)).monospacedDigit()
+                ForEach(model.agents, id: \.provider) { agent in
+                    agentRow(agent)
+                }
                 HStack {
                     Circle().fill(model.health.color).frame(width: 5, height: 5)
                     Text(model.health.title)
@@ -235,5 +249,20 @@ struct CodexMenuBarView: View {
         .environment(\.colorScheme, settingsModel.settings.appTheme.colorScheme)
         .tint(accent)
         .onAppear { model.reload() }
+    }
+
+    private func agentRow(_ agent: CodexUsageSnapshot) -> some View {
+        let session = agent.sessionActivity.first
+        let working = session?.status() == "Working"
+        return HStack(spacing: AppSpacing.xs) {
+            Circle().fill(working ? AppPalette.positive : Color.secondary.opacity(0.4)).frame(width: 6, height: 6)
+            Text(agent.provider.displayName).fontWeight(.medium)
+            Spacer()
+            Text("\(agent.today.total.compactTokenString) today").monospacedDigit()
+        }
+        .font(.system(size: AppTypeScale.caption))
+        .help(working ? "Working now" : "Last used \((session?.observedAt ?? agent.lastUpdated)?.formatted(.relative(presentation: .named)) ?? "recently")")
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(working ? "Working" : "Idle")
     }
 }
