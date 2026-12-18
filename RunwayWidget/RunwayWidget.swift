@@ -14,11 +14,16 @@ struct CodexUsageProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (CodexUsageEntry) -> Void) {
+        WidgetDataBridge.refreshWidgetCache()
         completion(entry(at: .now, family: context.family))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<CodexUsageEntry>) -> Void) {
-        completion(Timeline(entries: [entry(at: .now, family: context.family)], policy: .never))
+        WidgetDataBridge.refreshWidgetCache()
+        let now = Date.now
+        // Recover when a reload was coalesced or missed while the Mac slept.
+        completion(Timeline(entries: [entry(at: now, family: context.family)],
+                            policy: .after(now.addingTimeInterval(15 * 60))))
     }
 
     private func entry(at date: Date, family: WidgetFamily) -> CodexUsageEntry {

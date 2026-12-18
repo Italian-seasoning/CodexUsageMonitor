@@ -223,6 +223,14 @@ struct WidgetsView: View {
                     .frame(width: 165)
                 }
 
+                if customBackgroundImage != nil || currentConfiguration.backgroundMode == .customImage {
+                    let usingImage = currentConfiguration.backgroundMode == .customImage
+                    Button(usingImage ? "Use theme background" : "Restore custom image") {
+                        var configuration = currentConfiguration
+                        configuration.backgroundMode = usingImage ? .styled : .customImage
+                        save(configuration)
+                    }
+                }
                 LabeledContent("Background") {
                     HStack(spacing: AppSpacing.xs) {
                         Button(currentConfiguration.backgroundMode == .customImage ? "Replace…" : "Choose Image…") {
@@ -327,13 +335,13 @@ struct WidgetsView: View {
             return false
         }
         configurations = updated
-        let synced = CodexWidgetReloader.reloadAll()
+        let ready = CodexWidgetReloader.reloadAll()
         var record = BackgroundRefreshAgent.loadRecord() ?? BackgroundRefreshRecord(
             lastAttempt: .now, lastSuccess: nil, durationSeconds: 0, error: nil)
-        record.recordWidgetReload(succeeded: synced)
+        record.recordWidgetReload(succeeded: ready)
         BackgroundRefreshAgent.saveRecord(record)
         NotificationCenter.default.post(name: .codexUsageSnapshotDidChange, object: nil)
-        if !synced { widgetError = "Settings were saved, but the widget could not refresh. The next update will retry." }
+        if !ready { widgetError = "Settings were saved, but the widget could not refresh. The next update will retry." }
         return true
     }
 

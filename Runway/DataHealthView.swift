@@ -141,7 +141,7 @@ struct DataHealthView: View {
             if snapshot.accountLifetimeTokens != nil {
                 healthRow("Account usage", date: snapshot.accountUsageObservedAt)
             }
-            if snapshot.provider == .codex { healthRow("Widget reload", date: record?.widgetReloadRequestedAt) }
+            if snapshot.provider == .codex { healthRow("Widget reload requested", date: record?.widgetReloadRequestedAt) }
             if record?.widgetSyncPending == true {
                 Text("Widget sync failed; the next refresh will retry.")
                     .font(.caption)

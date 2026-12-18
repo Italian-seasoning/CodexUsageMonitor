@@ -45,6 +45,8 @@ struct SettingsView: View {
                         .labelsHidden()
                         .frame(width: 145)
                     }
+                    Text("Choose Christmas for evergreen and gold. Set widget themes separately in Widgets.")
+                        .font(.caption).foregroundStyle(.secondary)
                     LabeledContent("Window glass") {
                         Picker("Window glass", selection: $finish) {
                             ForEach(WorkspaceGlass.allCases) { option in Text(option.rawValue).tag(option) }

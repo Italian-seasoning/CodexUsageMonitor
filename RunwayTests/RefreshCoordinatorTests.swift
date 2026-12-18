@@ -14,11 +14,11 @@ struct RefreshCoordinatorTests {
         #expect(abs(price.estimatedCost(for: usage) - 0.308016) < 0.000001)
     }
 
-    @Test("Blocked widget copies still request a timeline from the direct snapshot")
-    func blockedWidgetMirror() {
+    @Test("Missing app data still requests a timeline from the widget cache")
+    func missingWidgetData() {
         var requests = 0
-        let mirrored = CodexWidgetReloader.reloadAll(sync: { false }, request: { requests += 1 })
-        #expect(!mirrored)
+        let ready = CodexWidgetReloader.reloadAll(dataReady: { false }, request: { requests += 1 })
+        #expect(!ready)
         #expect(requests == 1)
     }
 

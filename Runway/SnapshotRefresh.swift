@@ -13,17 +13,14 @@ enum CodexWidgetReloader {
 
     @discardableResult
     static func reloadAll(
-        sync: () -> Bool = { WidgetDataBridge.syncToWidgetExtension() },
+        dataReady: () -> Bool = { WidgetDataBridge.hasReadableData(in: WidgetDataBridge.currentDirectoryURL) },
         request: () -> Void = { WidgetCenter.shared.reloadTimelines(ofKind: CodexWidgetKind.primary) }
     ) -> Bool {
-        // The sandbox can also read the app snapshot directly. A denied mirror
-        // write must not leave a .never timeline frozen indefinitely.
-        let synced = sync()
-        if !synced {
-            logger.error("Could not synchronize local widget data into the widget extension container")
-        }
+        // WidgetKit accepts requests asynchronously and provides no delivery receipt.
+        let ready = dataReady()
+        if !ready { logger.error("No readable widget data available for reload") }
         request()
-        return synced
+        return ready
     }
 }
 
@@ -179,9 +176,9 @@ enum SnapshotRefresh {
             reloadPending: previousRecord?.widgetReloadPending == true,
             lastRequested: previousRecord?.widgetReloadRequestedAt
         )
-        let widgetSynced = !shouldReloadWidget || CodexWidgetReloader.reloadAll()
-        let widgetReloaded = shouldReloadWidget && widgetSynced
-        let widgetReloadRequestedAt = widgetReloaded ? Date() : nil
+        let widgetDataReady = !shouldReloadWidget || CodexWidgetReloader.reloadAll()
+        let widgetReloadRequested = shouldReloadWidget && widgetDataReady
+        let widgetReloadRequestedAt = widgetReloadRequested ? Date() : nil
         if changed || trigger == .manual || trigger == .launch {
             LimitNotificationManager.evaluate(candidate)
         }
@@ -191,8 +188,8 @@ enum SnapshotRefresh {
             message: nil,
             fingerprint: retainedPreviousLocal && !sourceReadPending ? previousRecord?.sourceFingerprint : fingerprint,
             widgetReloadRequestedAt: widgetReloadRequestedAt,
-            widgetSyncPending: !widgetSynced,
-            widgetReloadPending: (outcome == .updated || previousRecord?.widgetReloadPending == true) && !widgetReloaded,
+            widgetSyncPending: !widgetDataReady,
+            widgetReloadPending: (outcome == .updated || previousRecord?.widgetReloadPending == true) && !widgetReloadRequested,
             lastAccountAttempt: lastAccountAttempt,
             lastAccountSuccess: account?.lifetimeTokens != nil ? Date() : previousRecord?.lastAccountSuccess
         )

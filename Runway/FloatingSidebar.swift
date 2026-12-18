@@ -223,6 +223,12 @@ private struct LiquidSurface: View, Animatable {
                     lineWidth: 1
                 )
             }
+            if theme == .christmas && !highContrast {
+                outline.fill(LinearGradient(
+                    colors: [WidgetTheme.holly.opacity(0.20), .clear, theme.accent.opacity(0.08)],
+                    startPoint: .topTrailing, endPoint: .bottomLeading
+                ))
+            }
             outline.stroke(Color.primary.opacity(highContrast ? 0.55 : light ? 0.15 : 0.07), lineWidth: 0.8)
             if let lightSource {
                 CursorGlow(light: lightSource, outline: outline, accent: theme.chartAccent)

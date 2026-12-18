@@ -26,7 +26,7 @@ Original project: [Italian-seasoning/CodexUsageMonitor](https://github.com/Itali
 brew install --cask italian-seasoning/tap/runway
 ```
 
-Current preview: **4.2.1**. [Download the DMG](https://github.com/Italian-seasoning/CodexUsageMonitor/releases/download/v4.2.1/Runway-macOS.dmg).
+Current preview: **4.2.2**. [Download the DMG](https://github.com/Italian-seasoning/CodexUsageMonitor/releases/download/v4.2.2/Runway-macOS.dmg).
 
 Requires macOS 14 or newer on Apple silicon or Intel.
 
@@ -147,7 +147,11 @@ Release packaging and GitHub publishing are documented in
 
 ## Version
 
-Latest published Mac preview: **4.2.1**. Windows and Linux clients: **4.0.1**.
+Latest published Mac preview: **4.2.2**. Windows and Linux clients: **4.0.1**.
+
+4.2.2 lets widgets fetch updates directly and retry missed reloads. Select Christmas
+in Settings → Appearance → App theme, or choose it separately for each size in Widgets.
+Choose **Use theme background** to reveal the palette when a custom image is active.
 
 4.2.1 adds an optional Christmas theme for the workspace and widgets, clearer charts,
 a shared source filter for Usage and Forecast, and a fix for leaving custom dates in Trends.

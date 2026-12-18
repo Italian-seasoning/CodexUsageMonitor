@@ -158,10 +158,6 @@ struct ContentView: View {
             .accessibilityLabel(railOpen ? "Hide navigation" : "Show navigation")
             .accessibilityIdentifier("navigation.toggle")
             .help("Toggle navigation · ⌥⌘N")
-            if theme == .christmas {
-                Image(systemName: "tree.fill").foregroundStyle(WidgetTheme.holly)
-                    .accessibilityHidden(true)
-            }
             Text(section.title)
                 .font(.system(size: compact ? 14 : 15, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)

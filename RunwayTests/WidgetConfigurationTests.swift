@@ -219,6 +219,31 @@ struct WidgetConfigurationTests {
         #expect(widget.path == "/Users/example/Library/Containers/com.codexusage.CodexUsageMonitor.widget3/Data/Library/Application Support/Runway")
     }
 
+    @Test("Widget cache pulls provider snapshots, theme and images, then picks up changes")
+    func widgetCacheUpdates() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("app")
+        let cache = root.appendingPathComponent("widget")
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("widget-backgrounds"),
+                                                withIntermediateDirectories: true)
+        var configuration = DesktopWidgetConfigurations.defaults(appearance: nil)
+        configuration.medium.theme = .christmas
+        let settings = try JSONEncoder().encode(configuration)
+        try settings.write(to: app.appendingPathComponent("desktop-widgets.json"))
+        for revision in ["first", "second"] {
+            let data = Data(revision.utf8)
+            let paths = ["snapshot.json", "claude-snapshot.json", "opencode-snapshot.json", "widget-backgrounds/medium.jpg"]
+            for path in paths { try data.write(to: app.appendingPathComponent(path), options: .atomic) }
+            #expect(WidgetDataBridge.sync(from: app, to: cache))
+            for path in paths {
+                #expect(try Data(contentsOf: cache.appendingPathComponent(path)) == data)
+            }
+            let cached = try Data(contentsOf: cache.appendingPathComponent("desktop-widgets.json"))
+            #expect(try JSONDecoder().decode(DesktopWidgetConfigurations.self, from: cached).medium.theme == .christmas)
+        }
+    }
+
     @Test("Widget data synchronization mirrors background image deletion")
     func widgetBackgroundDeletionSync() throws {
         let root = FileManager.default.temporaryDirectory
@@ -236,7 +261,17 @@ struct WidgetConfigurationTests {
         )
         try Data("stale".utf8).write(to: staleImage)
 
+        #expect(!WidgetDataBridge.hasReadableData(in: source))
+        #expect(!WidgetDataBridge.sync(from: source, to: destination))
+        #expect(FileManager.default.fileExists(atPath: staleImage.path))
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let settings = Data("Christmas".utf8)
+        try settings.write(to: source.appendingPathComponent("desktop-widgets.json"))
+        try settings.write(to: source.appendingPathComponent("settings-v2.json"))
+        #expect(WidgetDataBridge.hasReadableData(in: source))
         #expect(WidgetDataBridge.sync(from: source, to: destination))
+        #expect(try Data(contentsOf: destination.appendingPathComponent("desktop-widgets.json")) == settings)
+        #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("settings-v2.json").path))
         #expect(!FileManager.default.fileExists(atPath: staleImage.path))
     }
 

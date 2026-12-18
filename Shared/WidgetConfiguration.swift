@@ -8,8 +8,6 @@ enum CodexWidgetKind {
 }
 
 enum WidgetDataBridge {
-    private static let productionWidgetBundleIdentifier = "com.codexusage.CodexUsageMonitor.widget3"
-
     static let homeDirectoryURL = getpwuid(getuid())
         .map { URL(fileURLWithPath: String(cString: $0.pointee.pw_dir), isDirectory: true) }
         ?? FileManager.default.homeDirectoryForCurrentUser
@@ -17,13 +15,6 @@ enum WidgetDataBridge {
     static var currentDirectoryURL: URL {
         migratingLegacyDirectory(at: dataDirectoryURL(
             bundleIdentifier: Bundle.main.bundleIdentifier,
-            homeDirectory: homeDirectoryURL
-        ))
-    }
-
-    static var extensionDirectoryURL: URL {
-        migratingLegacyDirectory(at: dataDirectoryURL(
-            bundleIdentifier: widgetBundleIdentifier,
             homeDirectory: homeDirectoryURL
         ))
     }
@@ -72,9 +63,20 @@ enum WidgetDataBridge {
         }
     }
 
-    @discardableResult
-    static func syncToWidgetExtension() -> Bool {
-        sync(from: currentDirectoryURL, to: extensionDirectoryURL)
+    private static let sharedFiles = ["snapshot.json", "claude-snapshot.json", "opencode-snapshot.json",
+                                      "desktop-widgets.json", "widget-appearance.json"]
+
+    static func hasReadableData(in directory: URL) -> Bool {
+        sharedFiles.contains { FileManager.default.isReadableFile(atPath: directory.appendingPathComponent($0).path) }
+    }
+
+    // Only the extension writes its container. The app publishes atomic files
+    // in its own support directory and asks WidgetKit for a new timeline.
+    static func refreshWidgetCache() {
+        if !sync(from: appDirectoryURL, to: currentDirectoryURL) {
+            Logger(subsystem: "com.codexusage.CodexUsageMonitor", category: "WidgetRefresh")
+                .error("Could not update widget cache. Using available snapshots.")
+        }
     }
 
     @discardableResult
@@ -83,22 +85,24 @@ enum WidgetDataBridge {
 
         do {
             let fileManager = FileManager.default
+            let files = try fileManager.contentsOfDirectory(atPath: currentDirectoryURL.path)
+            guard sharedFiles.contains(where: files.contains) else { return false }
             try fileManager.createDirectory(at: extensionDirectoryURL, withIntermediateDirectories: true)
 
-            for name in ["snapshot.json", "claude-snapshot.json", "opencode-snapshot.json",
-                         "desktop-widgets.json", "widget-appearance.json"] {
+            for name in sharedFiles where files.contains(name) {
                 let source = currentDirectoryURL.appendingPathComponent(name)
-                guard fileManager.fileExists(atPath: source.path) else { continue }
                 try syncFile(from: source, to: extensionDirectoryURL.appendingPathComponent(name))
             }
 
             let sourceBackgrounds = currentDirectoryURL.appendingPathComponent("widget-backgrounds", isDirectory: true)
             let destinationBackgrounds = extensionDirectoryURL.appendingPathComponent("widget-backgrounds", isDirectory: true)
+            let images = files.contains("widget-backgrounds")
+                ? try fileManager.contentsOfDirectory(atPath: sourceBackgrounds.path) : []
             for size in CodexUsageWidgetSize.allCases {
                 let filename = "\(size.rawValue).jpg"
                 let source = sourceBackgrounds.appendingPathComponent(filename)
                 let destination = destinationBackgrounds.appendingPathComponent(filename)
-                guard fileManager.fileExists(atPath: source.path) else {
+                guard images.contains(filename) else {
                     if fileManager.fileExists(atPath: destination.path) {
                         try fileManager.removeItem(at: destination)
                     }
@@ -120,18 +124,6 @@ enum WidgetDataBridge {
         try data.write(to: destination, options: .atomic)
     }
 
-    private static var widgetBundleIdentifier: String {
-        guard let bundleIdentifier = Bundle.main.bundleIdentifier else {
-            return productionWidgetBundleIdentifier
-        }
-        if bundleIdentifier.hasSuffix(".widget3") {
-            return bundleIdentifier
-        }
-        if bundleIdentifier.hasSuffix(".debug") {
-            return "\(bundleIdentifier).widget3"
-        }
-        return productionWidgetBundleIdentifier
-    }
 }
 
 enum CodexWidgetFamily: String, Codable, CaseIterable, Identifiable, Sendable {
