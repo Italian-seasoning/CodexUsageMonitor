@@ -2,39 +2,29 @@ import SwiftUI
 
 struct SessionsView: View {
     var snapshot: CodexUsageSnapshot
-    var health: SnapshotHealth
-    var compact = false
     var onSelectActivity: ((String) -> Void)? = nil
     @State private var range = SessionRange.thirtyDays
     @State private var search = ""
     @State private var sort = SessionSort.recent
     @State private var selectedSession: CodexSessionSummary?
 
-    private var sessions: [CodexSessionSummary] {
-        SessionBrowser.filtered(snapshot.recentSessions, range: range, search: search, sort: sort)
-    }
-    private var days: [SessionDay] {
+    private func days(for sessions: [CodexSessionSummary]) -> [SessionDay] {
         Dictionary(grouping: sessions) { Calendar.current.startOfDay(for: $0.updatedAt) }
-            .map { SessionDay(date: $0.key, sessions: sort.sorted($0.value)) }
+            .map { SessionDay(date: $0.key, sessions: $0.value) }
             .sorted { $0.date > $1.date }
     }
 
     var body: some View {
+        let sessions = SessionBrowser.filtered(snapshot.recentSessions, range: range, search: search, sort: sort)
         VStack(spacing: 0) {
-            if compact {
-                Picker("Range", selection: $range) {
-                    ForEach(SessionRange.allCases) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden()
-                    .padding(.horizontal, AppSpacing.md).padding(.top, AppSpacing.xs)
-            } else {
-                AppSectionHeader(section: .sessions) {
-                    Picker("Range", selection: $range) {
-                        ForEach(SessionRange.allCases) { Text($0.title).tag($0) }
-                    }.pickerStyle(.segmented).frame(width: 176)
-                }
-            }
             VStack(spacing: AppSpacing.xs) {
                 HStack(spacing: AppSpacing.xs) {
+                    Picker("Range", selection: $range) {
+                        ForEach(SessionRange.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("History range")
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Find a chat or model", text: $search)
                         .textFieldStyle(.plain).accessibilityLabel("Search chats")
@@ -68,16 +58,17 @@ struct SessionsView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: AppSpacing.md) {
-                        ForEach(days) { day in
-                            VStack(alignment: .leading, spacing: AppSpacing.xs) {
+                        ForEach(days(for: sessions)) { day in
+                            VStack(alignment: .leading, spacing: 0) {
                                 HStack {
                                     Text(day.title)
                                     Spacer()
                                     Text(day.sessions.reduce(0) { $0 + $1.usage.total }.compactTokenString).monospacedDigit()
-                                }.font(.system(size: AppTypeScale.micro, weight: .semibold)).foregroundStyle(.secondary)
+                                }.font(.system(size: AppTypeScale.caption, weight: .semibold)).foregroundStyle(AppPalette.muted).padding(.bottom, AppSpacing.xxs)
                                 ForEach(day.sessions) { session in
+                                    if session.id != day.sessions.first?.id { Divider() }
                                     Button { selectedSession = session } label: { SessionRow(session: session) }
-                                        .buttonStyle(.plain).help("Inspect \(session.displayTitle)")
+                                        .buttonStyle(SessionButtonStyle()).help("Inspect \(session.displayTitle)")
                                 }
                             }
                         }
@@ -94,6 +85,21 @@ struct SessionsView: View {
                 onSelectActivity: onSelectActivity)
         }
     }
+}
+
+struct SessionButtonStyle: ButtonStyle {
+    private struct Row: View {
+        var configuration: ButtonStyleConfiguration
+        @State private var hovered = false
+        var body: some View {
+            configuration.label
+                .background(Color.primary.opacity(configuration.isPressed ? 0.13 : hovered ? 0.06 : 0),
+                            in: RoundedRectangle(cornerRadius: AppRadius.small))
+                .onHover { hovered = $0 }
+        }
+    }
+
+    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration) }
 }
 
 private struct SessionDay: Identifiable {
@@ -127,8 +133,8 @@ private struct SessionRow: View {
             }.monospacedDigit()
             Image(systemName: "chevron.right").font(.system(size: AppTypeScale.micro, weight: .semibold))
                 .foregroundStyle(.tertiary).padding(.top, AppSpacing.xxs)
-        }.padding(AppSpacing.sm).frame(maxWidth: .infinity, alignment: .leading)
-            .appGlassPanel(cornerRadius: AppRadius.control).contentShape(Rectangle())
+        }.padding(.vertical, AppSpacing.sm).frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
     }
 }

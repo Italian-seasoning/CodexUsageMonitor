@@ -6,6 +6,7 @@ import Foundation
 final class SourceChangeMonitor {
     static func isSourceApplication(bundleIdentifier: String?) -> Bool {
         bundleIdentifier == "com.openai.codex" || bundleIdentifier == "com.openai.chat"
+            || bundleIdentifier == "com.t3tools.t3code"
     }
 
     static var isSourceAppRunning: Bool {
@@ -40,9 +41,27 @@ final class SourceChangeMonitor {
     init(agent provider: UsageProvider,
          refresh: (@MainActor () async -> Void)? = nil) {
         let root = Self.canonicalDirectory(AgentSnapshotRefresh.sourceURL(provider)).path
-        self.watchedPaths = [root]
-        self.matches = { $0 == root || $0.hasPrefix(root + "/") }
+        if provider == .claude {
+            // The optional status-line bridge may create its directory after launch.
+            let observations = Self.canonicalDirectory(ClaudeUsageReader().observationsDirectory).path
+            self.watchedPaths = [URL(fileURLWithPath: root).deletingLastPathComponent().path]
+            self.matches = { $0 == root || $0.hasPrefix(root + "/")
+                || $0 == observations || $0.hasPrefix(observations + "/") }
+        } else {
+            self.watchedPaths = [root]
+            self.matches = { $0 == root || $0.hasPrefix(root + "/") }
+        }
         self.refresh = refresh ?? { _ = await Task.detached(priority: .utility) { AgentSnapshotRefresh.run(provider) }.value }
+    }
+
+    /// Ignore shared-memory locks touched by our own reads. T3 changes only
+    /// refresh the local attribution, never the Codex account connection.
+    init(t3Database: URL, refresh: @escaping @MainActor () async -> Void) {
+        let root = Self.canonicalDirectory(t3Database.deletingLastPathComponent())
+        let file = root.appendingPathComponent(t3Database.lastPathComponent).path
+        self.watchedPaths = [root.path]
+        self.matches = { $0 == file || $0 == file + "-wal" }
+        self.refresh = refresh
     }
 
     func start() {

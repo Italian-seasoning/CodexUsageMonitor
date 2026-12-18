@@ -27,15 +27,17 @@ struct WidgetConfigurationTests {
             )
         }
 
-        let lifetime = AnalysisChartData.points(
-            from: days,
-            period: .lifetime,
-            measure: .tokens,
-            calendar: calendar
-        )
-
-        #expect(lifetime.map(\.value) == [7, 7])
-        #expect(AnalysisChartData.points(from: days, period: .month, measure: .tokens).count == 14)
+        var snapshot = CodexUsageSnapshot.empty
+        snapshot.activityDays = days
+        snapshot.lifetime = days.reduce(into: .zero) { $0.add($1.usage) }
+        let now = try #require(days.last?.date)
+        let lifetime = UsageTrend(snapshot: snapshot, selection: AnalysisSelection(period: .lifetime),
+                                  calendar: calendar, now: now)
+        #expect(lifetime.points.map(\.value) == [7, 7])
+        let month = UsageTrend(snapshot: snapshot, selection: AnalysisSelection(period: .month),
+                               calendar: calendar, now: now)
+        #expect(month.scale == .daily)
+        #expect(month.points.filter { $0.value > 0 }.count == 14)
     }
 
     @Test("Lifetime chart and widget use the same account buckets as the total")
@@ -52,9 +54,10 @@ struct WidgetConfigurationTests {
         snapshot.accountUsageObservedAt = now
         snapshot.accountUsageDays = [AccountUsageDay(date: first, tokens: 5_400),
             AccountUsageDay(date: second, tokens: 4_800)]
-        let accountDays = try #require(snapshot.accountDays(for: .lifetime, calendar: calendar, now: now))
-        #expect(AnalysisChartData.points(from: accountDays, period: .lifetime, calendar: calendar)
-            .reduce(0) { $0 + Int($1.value) } == 10_200)
+        let lifetime = UsageTrend(snapshot: snapshot, selection: AnalysisSelection(period: .lifetime),
+                                  calendar: calendar, now: now)
+        #expect(lifetime.isAccount)
+        #expect(lifetime.points.reduce(0) { $0 + Int($1.value) } == 10_200)
         let widget = WidgetFamilySemanticBuilder.content(snapshot: snapshot,
             configuration: WidgetDisplayConfiguration(family: .usagePulse, style: .precisionInstrument,
                 theme: .crimson, period: .lifetime, dashboardArrangement: .balanced),

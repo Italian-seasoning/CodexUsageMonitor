@@ -303,7 +303,7 @@ struct ModelPricing: Equatable {
 }
 
 enum ModelPricingCatalog {
-    static let version = "OpenAI and Anthropic standard API · checked 2026-12-06"
+    static let version = "OpenAI and Anthropic standard API · checked 2026-12-18"
     static let sourceURL = "https://developers.openai.com/api/docs/pricing"
 
     private static func claude(_ input: Double, cached: Double, write: Double, output: Double) -> ModelPricing {
@@ -313,6 +313,8 @@ enum ModelPricingCatalog {
     }
 
     private static let prices: [String: ModelPricing] = [
+        "gpt-6.3-astra": ModelPricing(inputPerMillion: 8, cachedInputPerMillion: 0.4, outputPerMillion: 40, longInputPerMillion: 16, longCachedInputPerMillion: 0.8, longOutputPerMillion: 60, longContextThreshold: 272_000),
+        "gpt-5.3-codex": ModelPricing(inputPerMillion: 1.75, cachedInputPerMillion: 0.175, outputPerMillion: 14),
         "gpt-6.2-astra": ModelPricing(inputPerMillion: 8, cachedInputPerMillion: 0.4, outputPerMillion: 40, longInputPerMillion: 16, longCachedInputPerMillion: 0.8, longOutputPerMillion: 60, longContextThreshold: 272_000),
         "gpt-6.2-sol": ModelPricing(inputPerMillion: 2, cachedInputPerMillion: 0.1, outputPerMillion: 10, longInputPerMillion: 4, longCachedInputPerMillion: 0.2, longOutputPerMillion: 15, longContextThreshold: 272_000),
         "gpt-6.1-terra": ModelPricing(inputPerMillion: 1, cachedInputPerMillion: 0.05, outputPerMillion: 5, longInputPerMillion: 2, longCachedInputPerMillion: 0.1, longOutputPerMillion: 7.5, longContextThreshold: 272_000),
@@ -491,6 +493,7 @@ struct CodexRateLimits: Codable, Equatable {
 }
 
 struct CodexTokenPoint: Codable, Equatable, Identifiable, Sendable {
+    static let historyLimit = 120
     var date: Date
     var totalTokens: Int
     var id: Date { date }
@@ -1589,7 +1592,7 @@ struct CodexUsageReader {
                 return CodexTokenPoint(date: sample.timestamp, totalTokens: total)
             }
             activity.usageHistory = Dictionary(grouping: points, by: \.date).compactMap { $0.value.last }
-                .sorted { $0.date < $1.date }.suffix(120).map { $0 }
+                .sorted { $0.date < $1.date }.suffix(CodexTokenPoint.historyLimit).map { $0 }
             return activity
         }.sorted {
             let lhs = $0.observedAt ?? .distantPast

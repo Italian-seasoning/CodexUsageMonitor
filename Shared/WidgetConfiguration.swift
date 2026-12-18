@@ -329,8 +329,12 @@ enum DesktopWidgetConfigurationsStore {
         .appendingPathComponent("desktop-widgets.json")
 
     static func load() -> DesktopWidgetConfigurations {
-        guard let data = try? Data(contentsOf: url),
-              let configurations = try? JSONDecoder().decode(DesktopWidgetConfigurations.self, from: data)
+        let appURL = WidgetDataBridge.appDirectoryURL.appendingPathComponent(url.lastPathComponent)
+        let candidates = appURL == url ? [url] : [appURL, url]
+        guard let configurations = candidates.lazy.compactMap({ candidate -> DesktopWidgetConfigurations? in
+            guard let data = try? Data(contentsOf: candidate) else { return nil }
+            return try? JSONDecoder().decode(DesktopWidgetConfigurations.self, from: data)
+        }).first
         else {
             logger.error("Could not load desktop widget configuration")
             return .defaults(appearance: WidgetAppearanceSelectionStore.load())

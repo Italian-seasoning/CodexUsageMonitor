@@ -12,13 +12,18 @@ enum CodexWidgetReloader {
     private static let logger = Logger(subsystem: "com.codexusage.CodexUsageMonitor", category: "WidgetRefresh")
 
     @discardableResult
-    static func reloadAll() -> Bool {
-        guard WidgetDataBridge.syncToWidgetExtension() else {
+    static func reloadAll(
+        sync: () -> Bool = { WidgetDataBridge.syncToWidgetExtension() },
+        request: () -> Void = { WidgetCenter.shared.reloadTimelines(ofKind: CodexWidgetKind.primary) }
+    ) -> Bool {
+        // The sandbox can also read the app snapshot directly. A denied mirror
+        // write must not leave a .never timeline frozen indefinitely.
+        let synced = sync()
+        if !synced {
             logger.error("Could not synchronize local widget data into the widget extension container")
-            return false
         }
-        WidgetCenter.shared.reloadTimelines(ofKind: CodexWidgetKind.primary)
-        return true
+        request()
+        return synced
     }
 }
 
@@ -251,12 +256,7 @@ enum SnapshotRefresh {
         if result.weekly?.windowMinutes != 10_080 || result.weekly?.isCurrent(at: now) != true { result.weekly = nil }
         let samples = (previous?.consumptionSamples ?? []) + (local?.consumptionSamples ?? [])
             + [result.fiveHour, result.weekly].compactMap { $0 }
-        var buckets: [String: RateLimitWindow] = [:]
-        for sample in samples where sample.observedAt >= now.addingTimeInterval(-3_600) && sample.observedAt <= now {
-            let key = "\(sample.windowMinutes):\(Int(sample.observedAt.timeIntervalSince1970 / 60))"
-            if buckets[key].map({ $0.observedAt <= sample.observedAt }) ?? true { buckets[key] = sample }
-        }
-        result.consumptionSamples = buckets.values.sorted { $0.observedAt < $1.observedAt }
+        result.consumptionSamples = recentSamples(samples, now: now)
         let calendar = Calendar.current
         let cutoff = calendar.date(byAdding: .day, value: -7, to: now) ?? now.addingTimeInterval(-604_800)
         var history: [Date: RateLimitHistoryPoint] = [:]
@@ -295,6 +295,19 @@ enum SnapshotRefresh {
         return result
     }
 
+    /// Keep the latest actual reading per minute for each allowance. Re-reading
+    /// an unchanged bridge file must never move its observation clock forward.
+    static func recentSamples(_ samples: [RateLimitWindow], now: Date) -> [RateLimitWindow] {
+        var buckets: [String: RateLimitWindow] = [:]
+        for sample in samples where sample.observedAt >= now.addingTimeInterval(-3_600) && sample.observedAt <= now {
+            let key = "\(sample.windowMinutes):\(Int(sample.observedAt.timeIntervalSince1970 / 60))"
+            if buckets[key].map({ $0.observedAt <= sample.observedAt }) ?? true { buckets[key] = sample }
+        }
+        return buckets.values.sorted {
+            $0.observedAt == $1.observedAt ? $0.windowMinutes < $1.windowMinutes : $0.observedAt < $1.observedAt
+        }
+    }
+
     static func shouldReloadWidget(
         outcome: RefreshOutcome,
         trigger: RefreshTrigger,
@@ -303,7 +316,7 @@ enum SnapshotRefresh {
         lastRequested: Date? = nil,
         now: Date = .now
     ) -> Bool {
-        syncPending || reloadPending || outcome == .updated
+        trigger == .manual || syncPending || reloadPending || outcome == .updated
     }
 
     static func saveRecord(
@@ -526,9 +539,22 @@ enum AgentSnapshotRefresh {
         defer { lock.release() }
         return autoreleasepool {
             let previous = CodexUsageSnapshotStore.load(provider: provider)
-            let read = provider == .opencode ? OpenCodeUsageReader().snapshot()
-                : ClaudeUsageReader().snapshotResult().snapshot
-            guard var candidate = read, candidate.hasUsage else { return false }
+            var candidate: CodexUsageSnapshot
+            if provider == .opencode {
+                guard let snapshot = OpenCodeUsageReader().snapshot() else { return false }
+                candidate = snapshot
+            } else {
+                let read = ClaudeUsageReader().snapshotResult()
+                candidate = read.snapshot
+                candidate.sourceReadPending = read.sourceReadPending
+                if var limits = candidate.rateLimits {
+                    let prior = previous?.rateLimits?.consumptionSamples ?? []
+                    limits.consumptionSamples = SnapshotRefresh.recentSamples(
+                        prior + (limits.consumptionSamples ?? []), now: Date())
+                    candidate.rateLimits = limits
+                }
+            }
+            guard candidate.hasUsage else { return false }
             candidate.sourceProvider = provider
             guard SnapshotRefresh.hasSemanticChanges(candidate, from: previous) else { return false }
             candidate.generatedAt = Date()

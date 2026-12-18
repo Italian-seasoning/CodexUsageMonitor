@@ -1,34 +1,116 @@
-import Charts
 import SwiftUI
+
+/// Resolve source, range and granularity once for the entire Trends page. In
+/// particular, a missing account day is not evidence of zero usage.
+struct UsageTrend {
+    let summary: PeriodUsageSummary
+    let points: [AnalysisChartPoint]
+    let scale: UsagePlotScale
+    let isAccount: Bool
+    let pending: Bool
+    let total: Double
+    let costAvailable: Bool
+    let hasMissingRequests: Bool
+    let comparison: Double?
+
+    var requestLabel: String {
+        if !hasMissingRequests { return summary.requestCount.formatted() }
+        return summary.requestCount == 0 ? "—" : "\(summary.requestCount.formatted())+"
+    }
+
+    func isAvailable(_ measure: UsageMeasure) -> Bool {
+        switch measure {
+        case .apiEquivalentCost: costAvailable
+        case .requests: !hasMissingRequests || summary.requestCount > 0
+        case .tokens, .sessions: true
+        }
+    }
+
+    init(snapshot: CodexUsageSnapshot, selection: AnalysisSelection, calendar: Calendar = .current, now: Date = .now) {
+        let custom = selection.usesCustomDates
+        let period = selection.period
+        let measure = selection.measure
+        let local = custom
+            ? snapshot.summary(from: selection.startDate, through: selection.endDate, calendar: calendar, now: now)
+            : snapshot.summary(for: period, calendar: calendar, now: now)
+        summary = local
+        let account = custom ? nil : snapshot.accountDays(for: period, calendar: calendar, now: now)
+        let lifetime = !custom && period == .lifetime
+        let tokens = account.map { days in days.reduce(0) { $0 + $1.tokens } }
+            ?? (lifetime ? snapshot.accountLifetimeTokens : nil)
+        let usingAccount = measure == .tokens && tokens != nil
+        isAccount = usingAccount
+        pending = measure == .tokens && !custom && snapshot.accountUsageIsPending(for: period, calendar: calendar, now: now)
+        let value = measure == .tokens ? Double(tokens ?? local.usage.total) : local.value(for: measure)
+        total = value
+        costAvailable = local.estimatedCostUSD > 0 || !local.usage.hasUsage
+            || local.topModel?.availableCostEstimateUSD != nil
+
+        hasMissingRequests = local.days.contains { $0.reportedValue(for: .requests) == nil }
+            && !(lifetime && snapshot.turnCount != nil)
+
+        let today = calendar.startOfDay(for: now)
+        let start: Date
+        let end = custom ? min(today, calendar.startOfDay(for: selection.endDate)) : today
+        if custom {
+            start = calendar.startOfDay(for: selection.startDate)
+        } else {
+            start = switch period {
+            case .today: today
+            case .sevenDays: calendar.date(byAdding: .day, value: -6, to: today) ?? today
+            case .month: calendar.dateInterval(of: .month, for: today)?.start ?? today
+            case .lifetime: (usingAccount ? account?.map(\.date).min() : local.days.first?.date) ?? today
+            }
+        }
+        let span = calendar.dateComponents([.day], from: start, to: end).day ?? 0
+        // Keep the plotted units meaningful even when the year field is edited
+        // one digit at a time. Never allocate a bar for every day of a century.
+        if span > 30 * 366 { scale = .yearly }
+        else if span > 3 * 366 { scale = .monthly }
+        else if lifetime || span >= 90 { scale = .weekly }
+        else { scale = .daily }
+        let buckets = usingAccount
+            ? (account ?? []).map { AnalysisChartPoint(date: $0.date, value: Double($0.tokens)) }
+            : local.days.map { day in
+                let amount = day.reportedValue(for: measure)
+                return AnalysisChartPoint(date: day.date, value: amount ?? 0, reported: amount != nil)
+            }
+        if buckets.isEmpty || start > end || (measure == .apiEquivalentCost && !costAvailable) {
+            points = []
+        } else {
+            points = AnalysisChartData.filled(buckets, over: start...end, calendar: calendar,
+                                               unit: scale.calendarUnit, missingIsZero: !usingAccount)
+        }
+
+        // A comparison must use the same measure, source and number of calendar days.
+        let completeLocal = !local.hasPartialLegacyCoverage && snapshot.sourceReadPending != true
+            && snapshot.sourceCoverage?.isPartial != true && buckets.allSatisfy(\.reported)
+        if period == .sevenDays, !custom, !pending, usingAccount || completeLocal,
+           let priorStart = calendar.date(byAdding: .day, value: -7, to: start),
+           let priorEnd = calendar.date(byAdding: .day, value: -1, to: start) {
+            let prior: Double?
+            if usingAccount {
+                let days = (snapshot.accountDays(for: .lifetime, calendar: calendar, now: now) ?? [])
+                    .filter { $0.date >= priorStart && $0.date < start }
+                let complete = Set(days.map { calendar.startOfDay(for: $0.date) }).count == 7
+                    && points.allSatisfy(\.reported)
+                prior = complete ? Double(days.reduce(0) { $0 + $1.tokens }) : nil
+            } else {
+                let previous = snapshot.summary(from: priorStart, through: priorEnd, calendar: calendar, now: now)
+                let missing = previous.hasPartialLegacyCoverage || previous.days.contains { $0.reportedValue(for: measure) == nil }
+                prior = missing ? nil : previous.value(for: measure)
+            }
+            comparison = prior.flatMap { $0 > 0 ? (value - $0) / $0 : nil }
+        } else {
+            comparison = nil
+        }
+    }
+}
 
 struct AnalysisView: View {
     var snapshot: CodexUsageSnapshot
     var health: SnapshotHealth
     @Binding var selection: AnalysisSelection
-    var section: AppSection = .analysis
-    @State private var hoveredDate: Date?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var hoveredPoint: AnalysisChartPoint? {
-        guard let hoveredDate else { return nil }
-        return chartPoints.first { Calendar.current.isDate($0.date, equalTo: hoveredDate, toGranularity: chartPeriod == .lifetime ? .weekOfYear : .day) }
-    }
-
-    private var summary: PeriodUsageSummary {
-        selection.usesCustomDates
-            ? snapshot.summary(from: selection.startDate, through: selection.endDate)
-            : snapshot.summary(for: selection.period)
-    }
-
-    private var periodLabel: String {
-        selection.usesCustomDates
-            ? "\(selection.startDate.formatted(.dateTime.month(.abbreviated).day())) – \(selection.endDate.formatted(.dateTime.month(.abbreviated).day().year()))"
-            : selection.period.title
-    }
-
-    private var chartPeriod: UsagePeriod {
-        selection.usesCustomDates ? (summary.days.count > 90 ? .lifetime : .month) : selection.period
-    }
 
     private var periodBinding: Binding<UsagePeriod?> {
         Binding(get: { selection.usesCustomDates ? nil : selection.period }, set: {
@@ -37,481 +119,264 @@ struct AnalysisView: View {
         })
     }
 
-    private var chartPoints: [AnalysisChartPoint] {
-        let points: [AnalysisChartPoint]
-        if selection.measure == .tokens, let accountDays {
-            points = AnalysisChartData.points(from: accountDays, period: chartPeriod)
-        } else if accountLifetimeWithoutDays {
-            return []
-        } else {
-            points = AnalysisChartData.points(from: summary.days, period: chartPeriod, measure: selection.measure)
-        }
-        guard let chartRange, chartPeriod != .lifetime, !points.isEmpty else { return points }
-        return AnalysisChartData.filled(points, over: chartRange)
-    }
-
-    private var accountDays: [AccountUsageDay]? {
-        selection.usesCustomDates ? nil : snapshot.accountDays(for: selection.period)
-    }
-
-    private var accountLifetimeWithoutDays: Bool {
-        selection.measure == .tokens && !selection.usesCustomDates && selection.period == .lifetime
-            && snapshot.accountLifetimeTokens != nil && accountDays == nil
-    }
-
-    private var accountPeriodPending: Bool {
-        !selection.usesCustomDates && snapshot.accountUsageIsPending(for: selection.period)
-    }
-
-    private var displayedChartValue: Double {
-        if selection.measure == .tokens, let accountDays {
-            return Double(accountDays.reduce(0) { $0 + $1.tokens })
-        }
-        if accountLifetimeWithoutDays, let total = snapshot.accountLifetimeTokens { return Double(total) }
-        return summary.value(for: selection.measure)
-    }
-
     var body: some View {
-        VStack(spacing: 0) {
-            AppSectionHeader(section: section) {
-                HStack(spacing: AppSpacing.xs) {
-                    Picker("Period", selection: periodBinding) {
-                        ForEach(UsagePeriod.allCases) { period in
-                            Text(period.title).tag(Optional(period))
-                        }
-                        Text("Custom dates…").tag(nil as UsagePeriod?)
+        let trend = UsageTrend(snapshot: snapshot, selection: selection)
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(alignment: .leading, spacing: AppSpacing.md) {
+                    periodControls
+                    headline(trend)
+                    if trend.points.count > 1, trend.points.contains(where: { $0.value > 0 }) {
+                        UsageChart(points: trend.points, measure: selection.measure, scale: trend.scale,
+                                   title: "\(selection.measure.title), \(selection.usesCustomDates ? "custom dates" : selection.period.title)")
+                            .frame(height: min(340, max(134, geometry.size.height - 286)))
+                    } else {
+                        singlePeriod(trend)
                     }
-                    .labelsHidden()
-                    .frame(width: 130)
-
-                    Picker("Measure", selection: $selection.measure) {
-                        ForEach(UsageMeasure.allCases) { measure in
-                            Text(measure.title).tag(measure)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 135)
+                    Divider()
+                    localSummary(trend)
+                    details(trend.summary)
                 }
+                .padding(.top, AppSpacing.xs)
+                .padding(.horizontal, AppSpacing.md)
+                .padding(.bottom, AppSpacing.md)
             }
+        }
+    }
 
+    private var periodControls: some View {
+        VStack(spacing: AppSpacing.xs) {
+            Picker("Period", selection: periodBinding) {
+                ForEach(UsagePeriod.allCases) { period in
+                    Text(period.title).tag(Optional(period))
+                }
+                Text("Custom").tag(nil as UsagePeriod?)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel("Period")
             if selection.usesCustomDates {
                 HStack(spacing: AppSpacing.sm) {
                     DatePicker("From", selection: $selection.startDate, in: ...selection.endDate, displayedComponents: .date)
                     DatePicker("To", selection: $selection.endDate, in: selection.startDate...max(selection.startDate, Date()), displayedComponents: .date)
                 }
                 .datePickerStyle(.field)
-                .font(.system(size: AppTypeScale.caption))
-                .padding(.horizontal, AppSpacing.md)
-                .padding(.vertical, AppSpacing.xs)
-            }
-
-            MagneticScrollView { height in
-                activityChart(height: max(80, height - 116))
-            } details: {
-                    VStack(spacing: AppSpacing.xs) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 10)], spacing: AppSpacing.xs) {
-                            modules
-                        }
-
-                        LimitSummaryStrip(snapshot: snapshot)
-
-                        InspectorSection(title: "More detail") {
-                            DisclosureGroup("Token breakdown") {
-                                VStack(spacing: AppSpacing.xs) {
-                                    dataRow("Input", summary.usage.input.compactTokenString)
-                                    dataRow("Cached input", summary.usage.cachedInput.compactTokenString)
-                                    dataRow("Output", summary.usage.output.compactTokenString)
-                                    dataRow("Unpriced lifetime tokens", (snapshot.unpricedTokens ?? 0).compactTokenString)
-                                }.padding(.top, AppSpacing.xs)
-                            }
-                            DisclosureGroup("Headroom savings") {
-                                if let headroom = snapshot.headroom, headroom.isAvailable {
-                                    VStack(spacing: AppSpacing.xs) {
-                                        dataRow("Today", headroom.todayTokensSaved.compactTokenString)
-                                        dataRow("7 days", headroom.last7DaysTokensSaved.compactTokenString)
-                                        dataRow(headroom.trackedPeriodLabel, headroom.lifetimeTokensSaved.compactTokenString)
-                                        dataRow("Requests compressed", headroom.lifetimeRequests.formatted())
-                                        dataRow("\(headroom.trackedPeriodLabel) API estimate avoided", headroom.costSavedUSD.compactCurrencyString)
-                                    }.padding(.top, AppSpacing.xs)
-                                } else { Text("No Headroom data recorded").foregroundStyle(.secondary) }
-                            }
-                            DisclosureGroup("Statistics") {
-                                VStack(spacing: AppSpacing.xs) {
-                                    dataRow("Current streak", "\(snapshot.currentStreak) days")
-                                    dataRow("Longest streak", "\(snapshot.longestStreak) days")
-                                    dataRow("Peak day", snapshot.peakDay?.usage.total.compactTokenString ?? "—")
-                                    dataRow("Peak date", snapshot.peakDay?.date.formatted(date: .abbreviated, time: .omitted) ?? "—")
-                                }.padding(.top, AppSpacing.xs)
-                            }
-                            DisclosureGroup("Limit history") {
-                                LimitHistoryChart(history: snapshot.rateLimits?.history ?? [], showsFiveHour: snapshot.rateLimits?.showsFiveHour == true)
-                                    .frame(height: 125).padding(.top, AppSpacing.xs)
-                            }
-                        }
-                    }
+                .font(.system(size: AppTypeScale.label))
             }
         }
     }
 
-    private func activityChart(height: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: AppSpacing.md) {
-            VStack(alignment: .leading, spacing: AppSpacing.xxs) {
-                Text(hoveredPoint.map { chartPeriod == .lifetime ? "Week of \($0.date.formatted(date: .abbreviated, time: .omitted))" : $0.date.formatted(date: .abbreviated, time: .omitted) }
-                    ?? "\(selection.measure == .tokens && (accountDays != nil || accountLifetimeWithoutDays) ? "Account" : "Local") \(periodLabel.lowercased())")
-                    .font(.system(size: AppTypeScale.caption, weight: .medium))
-                    .foregroundStyle(AppPalette.muted)
-                HStack(alignment: .firstTextBaseline, spacing: AppSpacing.xs) {
-                    Text(hoveredPoint.map { exactValue($0.value) } ?? formatted(displayedChartValue))
-                        .font(.system(size: AppTypeScale.display, weight: .semibold)).tracking(-0.7)
-                        .monospacedDigit().minimumScaleFactor(0.65).lineLimit(1)
-                    Text(selection.measure.title.lowercased())
-                        .font(.system(size: AppTypeScale.label, weight: .medium)).foregroundStyle(AppPalette.muted)
+    private func headline(_ trend: UsageTrend) -> some View {
+        let measure = selection.measure
+        let available = trend.isAvailable(measure)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: AppSpacing.xs) {
+                Text(available ? measure.format(trend.total) : "—")
+                    .font(.system(size: 32, weight: .semibold)).tracking(-0.8).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                    .help(available ? measure.format(trend.total, exact: true) : "No readings available")
+                    .accessibilityLabel(available ? measure.format(trend.total, exact: true) : "Unavailable")
+                Picker("Measure", selection: $selection.measure) {
+                    ForEach(UsageMeasure.allCases) { item in Text(item.title).tag(item) }
                 }
-                if summary.hasPartialLegacyCoverage {
-                    Label("Partial local history · Saved daily totals differ from surviving logs", systemImage: "circle.lefthalf.filled")
-                        .font(.system(size: AppTypeScale.caption)).foregroundStyle(AppPalette.muted)
-                }
-                if selection.measure == .tokens, accountPeriodPending {
-                    Label(accountDays == nil ? "Account reporting pending · Showing local logs" : "Account today is pending · Showing reported totals", systemImage: "clock")
-                        .font(.system(size: AppTypeScale.caption)).foregroundStyle(AppPalette.muted)
-                }
-            }
-            let points = chartPoints
-            let average = points.isEmpty ? 0 : points.reduce(0) { $0 + $1.value } / Double(points.count)
-            let accent = AppPalette.accent
-            Chart {
-                ForEach(points) { point in
-                    if usesAreaChart {
-                        AreaMark(x: .value("Period", point.date), y: .value(selection.measure.title, point.value))
-                            .interpolationMethod(.monotone)
-                            .foregroundStyle(LinearGradient(colors: [accent.opacity(0.38), accent.opacity(0.02)],
-                                                            startPoint: .top, endPoint: .bottom))
-                        LineMark(x: .value("Period", point.date), y: .value(selection.measure.title, point.value))
-                            .interpolationMethod(.monotone)
-                            .foregroundStyle(accent)
-                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    } else {
-                        BarMark(
-                            x: .value("Period", point.date, unit: chartPeriod == .lifetime ? .weekOfYear : .day),
-                            y: .value(selection.measure.title, point.value),
-                            width: points.count == 1 ? .fixed(48) : .ratio(0.62)
-                        )
-                        .foregroundStyle(LinearGradient(colors: [accent, accent.opacity(0.62)], startPoint: .top, endPoint: .bottom))
-                        .opacity(barOpacity(point))
-                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 5, topTrailingRadius: 5))
-                        .accessibilityLabel(point.date.formatted(date: .abbreviated, time: .omitted))
-                        .accessibilityValue(exactValue(point.value))
-                    }
-                }
-                if points.count > 2, average > 0 {
-                    RuleMark(y: .value("Average", average))
-                        .foregroundStyle(Color.primary.opacity(0.35))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                        .annotation(position: .overlay, alignment: .trailing) {
-                            Text("avg \(axisLabel(average))")
-                                .font(.system(size: AppTypeScale.micro, weight: .semibold)).monospacedDigit()
-                                .foregroundStyle(AppPalette.muted)
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(.regularMaterial, in: Capsule())
-                        }
-                }
-                if usesAreaChart, let hoveredPoint {
-                    RuleMark(x: .value("Selected", hoveredPoint.date))
-                        .foregroundStyle(Color.primary.opacity(0.25))
-                    PointMark(x: .value("Selected", hoveredPoint.date), y: .value(selection.measure.title, hoveredPoint.value))
-                        .foregroundStyle(accent)
-                        .symbolSize(48)
+                .labelsHidden().fixedSize()
+                .pickerStyle(.menu)
+                .accessibilityLabel("Measure")
+                Spacer(minLength: 0)
+                if let comparison = trend.comparison, available {
+                    Text(comparison.formatted(.percent.sign(strategy: .always(includingZero: false)).precision(.fractionLength(0))))
+                        .fontWeight(.medium).monospacedDigit()
+                        .help("Change from the previous seven days")
+                        .accessibilityLabel("\(comparison.formatted(.percent)) change from the previous seven days")
                 }
             }
-            .chartXAxis {
-                if points.count > 1 {
-                    AxisMarks(values: xAxisDates) {
-                        AxisValueLabel(format: xAxisFormat)
-                            .foregroundStyle(AppPalette.muted)
-                    }
-                }
+            HStack(spacing: AppSpacing.xs) {
+                Text(trend.isAccount ? "Codex account" : "Local \(snapshot.provider.displayName) usage")
+                Spacer(minLength: 0)
+                if trend.comparison != nil, available { Text("vs. prior 7 days") }
             }
-            .chartYAxis {
-                AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6)).foregroundStyle(AppPalette.chartGrid)
-                    AxisValueLabel {
-                        if let value = value.as(Double.self) {
-                            Text(axisLabel(value))
-                                .foregroundStyle(AppPalette.muted)
-                        }
-                    }
-                }
+            .font(.system(size: AppTypeScale.caption, weight: .medium))
+            .foregroundStyle(AppPalette.muted)
+            if trend.pending {
+                notice(trend.isAccount ? "Today’s account usage is pending" : "Account usage pending · Showing local sessions")
             }
-            .chartPlotStyle { plot in
-                plot.padding(.horizontal, AppSpacing.xs)
+            if trend.summary.hasPartialLegacyCoverage || snapshot.sourceCoverage?.isPartial == true || snapshot.sourceReadPending == true {
+                notice("Some local history is incomplete")
             }
-            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: points)
-            .frame(height: height)
-            .chartOverlay { proxy in
-                GeometryReader { geometry in
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let location):
-                                guard let plotFrame = proxy.plotFrame else { hoveredDate = nil; return }
-                                let frame = geometry[plotFrame]
-                                hoveredDate = frame.contains(location) ? proxy.value(atX: location.x - frame.minX, as: Date.self) : nil
-                            case .ended: hoveredDate = nil
-                            }
-                        }
-                }
-            }
-            .overlay {
-                if chartPoints.isEmpty {
-                    ContentUnavailableView(
-                        accountLifetimeWithoutDays ? "Account daily history unavailable" : "No usage in this period",
-                        systemImage: "chart.bar.xaxis",
-                        description: Text(accountLifetimeWithoutDays ? "The account lifetime total is available, but its daily chart is not." : health.detail)
-                    )
-                }
-            }
-            .accessibilityLabel("\(selection.measure.title) activity for \(periodLabel)")
-            if chartPoints.count == 1, let point = chartPoints.first {
-                Text(point.date, format: xAxisFormat)
-                    .font(.system(size: AppTypeScale.caption))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
+            if measure == .apiEquivalentCost && available {
+                notice("Estimate at API rates for priced models. Subscription charges are separate.")
+            } else if measure == .requests && trend.hasMissingRequests && available {
+                notice("Some request counts are missing. Only reported requests are included.")
+            } else if measure == .sessions && !selection.usesCustomDates && selection.period == .lifetime {
+                notice("The total counts distinct sessions. The graph counts each chat once per active day.")
             }
         }
-        .padding(.horizontal, AppSpacing.xs)
-        .padding(.top, AppSpacing.xxs)
-        .onChange(of: selection.period) { hoveredDate = nil }
-        .onChange(of: selection.measure) { hoveredDate = nil }
     }
 
-    private func exactValue(_ value: Double) -> String {
-        selection.measure == .apiEquivalentCost
-            ? value.formatted(.currency(code: "USD"))
-            : Int(value).formatted()
+    private func notice(_ text: String) -> some View {
+        Label(text, systemImage: "info.circle")
+            .font(.system(size: AppTypeScale.caption))
+            .foregroundStyle(AppPalette.muted)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
-    @ViewBuilder
-    private var modules: some View {
-        let accountTokens = accountDays.map { $0.reduce(0) { $0 + $1.tokens } }
-            ?? (selection.usesCustomDates || selection.period != .lifetime ? nil : snapshot.accountLifetimeTokens)
-        let tokenDetail = if accountTokens != nil {
-            accountPeriodPending ? "Reported total; today pending" : "Codex account total"
-        } else if summary.hasPartialLegacyCoverage {
-            "Partial local history"
+    @ViewBuilder private func singlePeriod(_ trend: UsageTrend) -> some View {
+        if trend.points.count == 1, let point = trend.points.first, point.value > 0 {
+            let date = trend.scale.label(point)
+            LabeledContent(date) {
+                Text(selection.measure.format(point.value, exact: true)).monospacedDigit()
+            }
+            .font(.system(size: AppTypeScale.label, weight: .medium))
+            .foregroundStyle(AppPalette.muted)
+        } else if trend.isAccount && trend.points.isEmpty {
+            notice("The account total is available without daily history.")
+        } else if selection.measure == .apiEquivalentCost && !trend.costAvailable {
+            notice("No API rate is available for the models used in this period.")
+        } else if selection.measure == .requests && !trend.isAvailable(.requests) {
+            notice("Request counts are unavailable for this period.")
+        } else if trend.total > 0 {
+            notice("There are no daily readings for this total.")
         } else {
-            accountPeriodPending ? "Account reporting pending · Local sessions" : "Recorded local sessions"
+            notice(snapshot.hasUsage ? "No \(selection.measure.title.lowercased()) recorded for this period." : health.detail)
         }
-        MetricModule(
-            eyebrow: selection.usesCustomDates ? "Local range tokens" : "\(accountTokens == nil ? "Local" : "Account") \(selection.period.title.lowercased())",
-            value: (accountTokens ?? summary.usage.total).compactTokenString,
-            detail: tokenDetail,
-            symbol: "sum",
-            state: health
-        )
-        MetricModule(
-            eyebrow: "Top model",
-            value: ModelPricingCatalog.displayName(for: summary.topModel?.model),
-            detail: modelShareText,
-            symbol: "cpu",
-            state: health
-        )
-        MetricModule(
-            eyebrow: "API equivalent",
-            value: summary.estimatedCostUSD.compactCurrencyString,
-            detail: "Recorded rates, not subscription spend",
-            symbol: "dollarsign.circle",
-            state: health
-        )
-        MetricModule(
-            eyebrow: "Headroom saved",
-            value: headroomValue,
-            detail: headroomDetail,
-            symbol: "arrow.down.right.and.arrow.up.left",
-            state: health
-        )
-        MetricModule(
-            eyebrow: "Sessions",
-            value: summary.sessionCount.formatted(),
-            detail: ["\(summary.requestCount.formatted()) requests", comparisonText].compactMap { $0 }.joined(separator: " · "),
-            symbol: "rectangle.stack",
-            state: health
-        )
     }
 
-    private var modelShareText: String {
-        guard let model = summary.topModel, summary.usage.total > 0 else { return health.title }
-        return "\((Double(model.usage.total) / Double(summary.usage.total)).formatted(.percent.precision(.fractionLength(0)))) of local usage"
+    private func localSummary(_ trend: UsageTrend) -> some View {
+        let summary = trend.summary
+        return VStack(alignment: .leading, spacing: AppSpacing.sm) {
+            if trend.isAccount {
+                Text("Local activity")
+                    .font(.system(size: AppTypeScale.body, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            HStack(alignment: .top, spacing: AppSpacing.sm) {
+                if selection.measure != .tokens {
+                    WorkspaceStat(title: "Tokens", value: summary.usage.total.compactTokenString)
+                }
+                if selection.measure != .sessions {
+                    WorkspaceStat(title: "Sessions", value: summary.sessionCount.formatted())
+                }
+                if selection.measure != .requests {
+                    WorkspaceStat(title: "Requests", value: trend.requestLabel)
+                }
+                if selection.measure != .apiEquivalentCost {
+                    WorkspaceStat(title: "API estimate", value: trend.costAvailable ? UsageMeasure.apiEquivalentCost.format(summary.estimatedCostUSD) : "—")
+                        .help("Local usage at recorded API rates. Subscription charges are separate.")
+                }
+            }
+            if let model = summary.topModel, summary.usage.total > 0 {
+                let share = Double(model.usage.total) / Double(summary.usage.total)
+                dataRow("Top model", "\(ModelPricingCatalog.displayName(for: model.model)) · \(share.formatted(.percent.precision(.fractionLength(0))))")
+            }
+            if let saved = savings(summary) {
+                dataRow("Headroom saved", "\(saved.compactTokenString) tokens")
+            }
+        }
     }
 
-    private var headroomValue: String {
-        if selection.usesCustomDates {
-            let values = summary.days.compactMap(\.headroomSaved)
-            return values.isEmpty ? "—" : values.reduce(0, +).compactTokenString
-        }
-        return snapshot.headroomTokensSaved(for: selection.period)?.compactTokenString ?? "—"
+    private func savings(_ summary: PeriodUsageSummary) -> Int? {
+        guard selection.usesCustomDates else { return snapshot.headroomTokensSaved(for: selection.period) }
+        let values = summary.days.compactMap(\.headroomSaved)
+        return values.isEmpty ? nil : values.reduce(0, +)
     }
 
-    private var headroomDetail: String {
-        guard let headroom = snapshot.headroom, headroom.isAvailable else {
-            return "Headroom source unavailable"
+    private func details(_ summary: PeriodUsageSummary) -> some View {
+        VStack(alignment: .leading, spacing: AppSpacing.sm) {
+            DisclosureGroup("Local token breakdown") {
+                VStack(spacing: AppSpacing.xs) {
+                    dataRow("Input", summary.usage.input.formatted())
+                    dataRow("Cached input", summary.usage.cachedInput.formatted())
+                    dataRow("Output", summary.usage.output.formatted())
+                    dataRow("Reasoning output", summary.usage.reasoningOutput.formatted())
+                    if let unpriced = snapshot.unpricedTokens, unpriced > 0 {
+                        dataRow("Unpriced lifetime tokens", unpriced.formatted())
+                    }
+                }.padding(.top, AppSpacing.xs)
+            }
+            if let headroom = snapshot.headroom, headroom.isAvailable {
+                DisclosureGroup("Headroom savings") {
+                    VStack(spacing: AppSpacing.xs) {
+                        dataRow("Today", headroom.todayTokensSaved.compactTokenString)
+                        dataRow("7 days", headroom.last7DaysTokensSaved.compactTokenString)
+                        dataRow(headroom.trackedPeriodLabel, headroom.lifetimeTokensSaved.compactTokenString)
+                        dataRow("Requests compressed", headroom.lifetimeRequests.formatted())
+                        dataRow("\(headroom.trackedPeriodLabel) API estimate avoided", headroom.costSavedUSD.compactCurrencyString)
+                    }.padding(.top, AppSpacing.xs)
+                }
+            }
+            if snapshot.hasUsage {
+                DisclosureGroup("Streaks and records") {
+                    VStack(spacing: AppSpacing.xs) {
+                        dataRow("Current streak", "\(snapshot.currentStreak) days")
+                        dataRow("Longest streak", "\(snapshot.longestStreak) days")
+                        if let peak = snapshot.peakDay {
+                            dataRow("Peak day", "\(peak.usage.total.compactTokenString) · \(peak.date.formatted(date: .abbreviated, time: .omitted))")
+                        }
+                    }.padding(.top, AppSpacing.xs)
+                }
+            }
+            if let limits = snapshot.rateLimits, limits.showsFiveHour || limits.weekly != nil || !limits.history.isEmpty {
+                DisclosureGroup("Allowance and history") {
+                    VStack(alignment: .leading, spacing: AppSpacing.sm) {
+                        if limits.showsFiveHour || limits.weekly != nil {
+                            AllowanceSummary(limits: limits)
+                            if limits.preferredWindow?.isCurrent() == true { dataRow("Pace", limits.pace.label) }
+                            if let reset = limits.nearestReset, reset.isCurrent() { dataRow("Next reset", reset.resetText()) }
+                        }
+                        LimitHistoryChart(history: limits.history, showsFiveHour: limits.showsFiveHour)
+                    }.padding(.top, AppSpacing.xs)
+                }
+            }
         }
-        return "\(headroom.savingsPercent.compactPercentString) \(headroom.trackedPeriodLabel.lowercased()) savings"
+        .font(.system(size: AppTypeScale.label, weight: .medium))
     }
 
     private func dataRow(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            Text(value).monospacedDigit()
-        }.font(.system(size: AppTypeScale.caption))
-    }
-
-    private var comparisonText: String? {
-        guard !selection.usesCustomDates, selection.period == .sevenDays, let delta = snapshot.last7DaysDeltaPercent else {
-            return nil
+        HStack(alignment: .firstTextBaseline, spacing: AppSpacing.xs) {
+            Text(title).foregroundStyle(AppPalette.muted)
+            Spacer(minLength: 0)
+            Text(value).monospacedDigit().textSelection(.enabled).multilineTextAlignment(.trailing)
         }
-        return "\(delta >= 0 ? "+" : "")\(delta.formatted(.percent.precision(.fractionLength(0)))) vs prior"
+        .font(.system(size: AppTypeScale.label))
     }
-
-    private var xAxisDates: [Date] {
-        let dates = chartPoints.map(\.date)
-        if chartPeriod == .lifetime {
-            var months: [Date] = []
-            for date in dates where months.last.map({
-                !Calendar.current.isDate($0, equalTo: date, toGranularity: .month)
-            }) ?? true {
-                months.append(date)
-            }
-            return months
-        }
-        guard dates.count > 7 else { return dates }
-        let interval = max(1, Int(ceil(Double(dates.count) / 6)))
-        return dates.enumerated().compactMap { index, date in
-            index.isMultiple(of: interval) ? date : nil
-        }
-    }
-
-    private var xAxisFormat: Date.FormatStyle {
-        switch chartPeriod {
-        case .today, .month:
-            .dateTime.month(.abbreviated).day()
-        case .sevenDays:
-            .dateTime.weekday(.abbreviated)
-        case .lifetime:
-            .dateTime.month(.abbreviated).year()
-        }
-    }
-
-    private func isHighlighted(_ point: AnalysisChartPoint) -> Bool {
-        point.id == chartPoints.last(where: { $0.value > 0 })?.id
-    }
-
-    /// Many weekly points read better as a line than as hairline bars.
-    private var usesAreaChart: Bool { chartPeriod == .lifetime && chartPoints.count > 12 }
-
-    private func barOpacity(_ point: AnalysisChartPoint) -> Double {
-        if let hoveredPoint { return hoveredPoint.id == point.id ? 1 : 0.3 }
-        return isHighlighted(point) ? 1 : 0.72
-    }
-
-    private var chartRange: ClosedRange<Date>? {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: .now)
-        if selection.usesCustomDates {
-            let start = calendar.startOfDay(for: selection.startDate)
-            let end = calendar.startOfDay(for: selection.endDate)
-            return start <= end ? start...end : nil
-        }
-        return switch selection.period {
-        case .today: today...today
-        case .sevenDays: (calendar.date(byAdding: .day, value: -6, to: today) ?? today)...today
-        case .month: (calendar.date(from: calendar.dateComponents([.year, .month], from: today)) ?? today)...today
-        case .lifetime: nil
-        }
-    }
-
-    private func formatted(_ value: Double) -> String {
-        switch selection.measure {
-        case .tokens: Int(value).compactTokenString
-        case .apiEquivalentCost: value.compactCurrencyString
-        case .sessions, .requests: Int(value).formatted()
-        }
-    }
-
-    private func axisLabel(_ value: Double) -> String {
-        switch selection.measure {
-        case .tokens: Int(value).compactTokenString
-        case .apiEquivalentCost: value.compactCurrencyString
-        case .sessions, .requests:
-            Int(value).formatted(.number.notation(.compactName))
-        }
-    }
-
-}
-
-struct AnalysisChartPoint: Identifiable, Equatable {
-    var date: Date
-    var value: Double
-
-    var id: Date { date }
 }
 
 enum AnalysisChartData {
-    static func points(
-        from days: [DailyUsage],
-        period: UsagePeriod,
-        measure: UsageMeasure,
-        calendar: Calendar = .current
-    ) -> [AnalysisChartPoint] {
-        let points = days.map {
-            AnalysisChartPoint(date: $0.date, value: $0.value(for: measure))
-        }
-        return grouped(points, period: period, calendar: calendar)
-    }
-
-    static func points(from days: [AccountUsageDay], period: UsagePeriod, calendar: Calendar = .current) -> [AnalysisChartPoint] {
-        grouped(days.map { AnalysisChartPoint(date: $0.date, value: Double($0.tokens)) }, period: period, calendar: calendar)
-    }
-
-    /// One slot per day, so quiet days show as gaps instead of vanishing from the axis.
+    /// Use calendar boundaries so a daylight-saving change does not drop or duplicate a day.
     static func filled(_ points: [AnalysisChartPoint], over range: ClosedRange<Date>,
-                       calendar: Calendar = .current) -> [AnalysisChartPoint] {
-        var byDay = Dictionary(points.map { (calendar.startOfDay(for: $0.date), $0.value) }, uniquingKeysWith: +)
-        var day = calendar.startOfDay(for: range.lowerBound)
-        let end = calendar.startOfDay(for: range.upperBound)
+                       calendar: Calendar = .current, unit: Calendar.Component = .day,
+                       missingIsZero: Bool = true) -> [AnalysisChartPoint] {
+        func start(_ date: Date) -> Date {
+            calendar.dateInterval(of: unit, for: date)?.start ?? calendar.startOfDay(for: date)
+        }
+        let grouped = Dictionary(grouping: points) { start($0.date) }
+        var date = start(range.lowerBound)
+        let last = start(range.upperBound)
         var result: [AnalysisChartPoint] = []
-        while day <= end, result.count < 400 {
-            result.append(AnalysisChartPoint(date: day, value: byDay.removeValue(forKey: day) ?? 0))
-            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
-            day = next
+        while date <= last {
+            guard let next = calendar.date(byAdding: unit, value: 1, to: date), next > date else { break }
+            let readings = grouped[date] ?? []
+            let amount = readings.lazy.filter(\.reported).reduce(0) { $0 + $1.value }
+            // Distinguish empty local days from readings with a missing metric.
+            let reported = readings.isEmpty ? missingIsZero : amount > 0 || readings.allSatisfy(\.reported)
+            result.append(AnalysisChartPoint(date: date, value: amount, end: next, reported: reported))
+            date = next
         }
         return result
     }
-
-    private static func grouped(_ points: [AnalysisChartPoint], period: UsagePeriod, calendar: Calendar) -> [AnalysisChartPoint] {
-        guard period == .lifetime else { return points }
-
-        return Dictionary(grouping: points) {
-            calendar.dateInterval(of: .weekOfYear, for: $0.date)?.start
-                ?? calendar.startOfDay(for: $0.date)
-        }
-        .map { date, points in
-            AnalysisChartPoint(
-                date: date,
-                value: points.reduce(0) { $0 + $1.value }
-            )
-        }
-        .sorted { $0.date < $1.date }
-    }
 }
 
-private extension DailyUsage {
-    func value(for measure: UsageMeasure) -> Double {
+extension DailyUsage {
+    func reportedValue(for measure: UsageMeasure) -> Double? {
         switch measure {
         case .tokens: Double(usage.total)
-        case .apiEquivalentCost: Double(estimatedCostMicros ?? 0) / 1_000_000
+        case .apiEquivalentCost:
+            if usage.hasUsage && (estimatedCostMicros ?? 0) == 0 { nil }
+            else { Double(estimatedCostMicros ?? 0) / 1_000_000 }
         case .sessions: Double(sessions)
-        case .requests: Double(turns ?? 0)
+        case .requests:
+            if usage.hasUsage && turns == nil { nil }
+            else { Double(turns ?? 0) }
         }
     }
 }
@@ -531,7 +396,7 @@ extension UsageMeasure {
     var title: String {
         switch self {
         case .tokens: "Tokens"
-        case .apiEquivalentCost: "API Cost"
+        case .apiEquivalentCost: "API estimate"
         case .sessions: "Sessions"
         case .requests: "Requests"
         }

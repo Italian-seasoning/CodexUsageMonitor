@@ -56,6 +56,7 @@ struct CodexUsageSettings: Codable, Equatable, Sendable {
     var warningThreshold: Int
     var criticalThreshold: Int
     var tracksClaude = true
+    var tracksT3 = true
 }
 
 struct SettingsLoadResult: Equatable {
@@ -205,6 +206,7 @@ private struct SettingsPayload: Decodable {
         settings.warningThreshold = decode(.warningThreshold, from: container, default: settings.warningThreshold, repairedFields: &repairedFields)
         settings.criticalThreshold = decode(.criticalThreshold, from: container, default: settings.criticalThreshold, repairedFields: &repairedFields)
         settings.tracksClaude = decode(.tracksClaude, from: container, default: settings.tracksClaude, repairedFields: &repairedFields)
+        settings.tracksT3 = decode(.tracksT3, from: container, default: settings.tracksT3, repairedFields: &repairedFields)
 
         let warning = settings.warningThreshold.clamped(to: 1...100)
         if warning != settings.warningThreshold {
@@ -233,6 +235,7 @@ private struct SettingsPayload: Decodable {
         case warningThreshold
         case criticalThreshold
         case tracksClaude
+        case tracksT3
     }
 }
 

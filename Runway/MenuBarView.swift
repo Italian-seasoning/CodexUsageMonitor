@@ -32,6 +32,7 @@ extension MenuBarDisplayMode {
 @MainActor
 final class MenuBarSnapshotModel: ObservableObject {
     @Published private(set) var snapshot = CodexUsageSnapshotStore.load() ?? .empty
+    @Published private(set) var manualStatus: String?
     @Published private(set) var isRefreshing = false
     @Published private(set) var refreshRecord = BackgroundRefreshAgent.loadRecord()
     /// Claude Code and OpenCode snapshots, only for agents used in the last week.
@@ -60,14 +61,24 @@ final class MenuBarSnapshotModel: ObservableObject {
 
     func refresh() {
         guard !isRefreshing else { return }
+        manualStatus = nil
         isRefreshing = true
         Task {
-            _ = await RefreshCoordinator.shared.refresh(trigger: .manual, force: true)
-            for agent in agents.map(\.provider) {
-                _ = await Task.detached(priority: .userInitiated) { AgentSnapshotRefresh.run(agent, force: true) }.value
+            let scans = [UsageProvider.claude, .opencode].map { provider in
+                Task.detached(priority: .userInitiated) { AgentSnapshotRefresh.run(provider, force: true) }
+            }
+            let result = await RefreshCoordinator.shared.refresh(trigger: .manual)
+            var changed = result.outcome == .updated
+            for scan in scans {
+                if await scan.value { changed = true }
             }
             reload()
             isRefreshing = false
+            if result.outcome == .updated || result.outcome == .unchanged {
+                manualStatus = changed ? "Updated" : "No changes"
+                try? await Task.sleep(for: .seconds(4))
+                manualStatus = nil
+            }
         }
     }
 }
@@ -218,12 +229,16 @@ struct CodexMenuBarView: View {
                 }
                 HStack {
                     Circle().fill(model.health.color).frame(width: 5, height: 5)
-                    Text(model.health.title)
+                    Text(model.manualStatus ?? model.health.title)
                         .font(.system(size: AppTypeScale.micro)).foregroundStyle(.secondary)
                         .help(model.health.detail)
                     Spacer()
                     Button { model.refresh() } label: {
-                        Image(systemName: "arrow.clockwise").rotationEffect(.degrees(model.isRefreshing ? 180 : 0))
+                        Group {
+                            if model.isRefreshing { ProgressView().controlSize(.small) }
+                            else { Image(systemName: "arrow.clockwise") }
+                        }
+                        .frame(width: 26, height: 26).contentShape(Rectangle())
                     }
                     .disabled(model.isRefreshing).help("Refresh now").accessibilityLabel("Refresh now")
                     Button { NotificationCenter.default.post(name: .showCodexUsageCompactPreview, object: nil) } label: {
@@ -238,6 +253,7 @@ struct CodexMenuBarView: View {
                         Button("Open workspace") {
                             NotificationCenter.default.post(name: .showCodexUsageCompactPreview, object: nil)
                         }
+                        CheckForUpdatesCommand()
                         Button("Quit Runway") { NSApp.terminate(nil) }
                     } label: { Image(systemName: "ellipsis") }
                     .menuStyle(.borderlessButton).fixedSize()

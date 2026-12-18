@@ -84,11 +84,13 @@ struct ClaudeUsageReader {
                 continue
             }
 
-            let canAppend = previous?.readProgress.endedWithNewline == true
+            // Appending a later turn changes mtime and ctime. The JSONL
+            // reader verifies the saved byte prefix, inode and newline before
+            // visiting the suffix. A previous oversized entry must not freeze
+            // subsequent usage in a long-running T3 or Claude session.
+            var canAppend = previous?.readProgress.endedWithNewline == true
                 && (previous?.readProgress.bytesRead ?? 0) < stat.size
                 && previous?.readProgress.identity == stat.identity
-                && previous?.modifiedSeconds == stat.modifiedSeconds
-                && previous?.changedSeconds == stat.changedSeconds
             do {
                 var parsed: (progress: JSONLFileReader.ReadProgress, samples: [UsageRecord], pending: Bool,
                              exceededSampleBudget: Bool, rejectedRows: Int, filesWithOversizedRows: Int)
@@ -98,6 +100,7 @@ struct ClaudeUsageReader {
                                                maximumSamples: maximumSamples - retainedSamples)
                 } catch let error as JSONLFileReader.ReadError where canAppend {
                     guard error == .prefixMismatch || error == .sourceReplaced || error == .invalidOffset else { throw error }
+                    canAppend = false
                     parsed = try Self.readFile(at: canonical, under: projectsDirectory, now: now, previous: nil,
                                                maximumSamples: maximumSamples - retainedSamples)
                 }
@@ -641,7 +644,7 @@ private extension ClaudeUsageReader {
         let rowErrors = progress.rejectedRows ?? 0
         rejectedRows = min(1_000_000_000_000, rejectedRows + rowErrors)
         return (progress, Array(samples.values),
-                invalidContent || rowErrors > 0 || progress.oversizedRows == true || !progress.endedWithNewline,
+                invalidContent || rowErrors > 0 || oversizedRows > 0 || !progress.endedWithNewline,
                 exceededSampleBudget, rejectedRows, oversizedRows)
     }
 
@@ -758,6 +761,7 @@ private extension ClaudeUsageReader {
             history: windows.map { RateLimitHistoryPoint(date: $0.observedAt,
                 fiveHourUsedPercent: $0.windowMinutes == 300 ? $0.usedPercent : nil,
                 weeklyUsedPercent: $0.windowMinutes == 10_080 ? $0.usedPercent : nil) },
+            consumptionSamples: recentObs.flatMap { [$0.fiveHour, $0.weekly].compactMap { $0 } },
             accountObservedAt: latest?.observedAt
         )
         let observedBySession = Dictionary(observations.map { ($0.sessionID, $0) }, uniquingKeysWith: {
@@ -798,7 +802,7 @@ private extension ClaudeUsageReader {
                 observedAt: observation?.observedAt ?? latest.timestamp, usage: usage, requests: sorted.count,
                 contextTokens: observation?.contextTokens ?? latest.usage.input,
                 contextWindow: observation?.contextWindow,
-                usageHistory: Array(history.suffix(120)),
+                usageHistory: Array(history.suffix(CodexTokenPoint.historyLimit)),
                 startedAt: sorted.first?.timestamp,
                 estimatedCostUSD: observation?.reportedCostUSD ?? sorted.reduce(0) { $0 + Self.cost($1) },
                 lastRequestCostUSD: Self.cost(latest)
@@ -873,10 +877,11 @@ private extension ClaudeUsageReader {
                     let ordered = values.sorted { $0.timestamp < $1.timestamp }
                     guard let first = ordered.first, let last = ordered.last else { return nil }
                     let usage = ordered.reduce(into: TokenUsage.zero) { $0.add($1.usage) }
+                    let estimate = ordered.reduce(0) { $0 + Self.cost($1) }
                     return CodexSessionSummary(
                         id: "\(id)#\(Int(day.timeIntervalSinceReferenceDate))", startedAt: first.timestamp,
                         updatedAt: last.timestamp, usage: usage, turns: ordered.count,
-                        model: ordered.last?.model ?? "Claude", estimatedCostUSD: nil
+                        model: ordered.last?.model ?? "Claude", estimatedCostUSD: estimate > 0 ? estimate : nil
                     )
                 }
         }.sorted { $0.updatedAt > $1.updatedAt }

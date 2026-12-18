@@ -18,7 +18,7 @@ struct WidgetsView: View {
     @State private var presetName = ""
 
     var body: some View {
-        pageContent
+        workspace
             .task {
                 loadCustomBackgroundImage()
                 refreshConfiguredSizes()
@@ -34,19 +34,6 @@ struct WidgetsView: View {
             } message: {
                 Text(widgetError ?? "Try again.")
             }
-    }
-
-    private var pageContent: some View {
-        VStack(spacing: 0) {
-            pageHeader
-            workspace
-        }
-    }
-
-    private var pageHeader: some View {
-        AppSectionHeader(section: .widgets) {
-            EmptyView()
-        }
     }
 
     private var workspace: some View {

@@ -21,8 +21,13 @@ struct SnapshotHealth: Equatable {
             detail = "Reading \(snapshot.provider.displayName) sources"
         } else if snapshot.provider != .codex {
             // Agent snapshots only change when the agent writes, so their age says nothing about freshness.
-            kind = snapshot.hasUsage ? .freshComplete : .noUsage
-            detail = snapshot.hasUsage ? "Updates as \(snapshot.provider.displayName) writes" : "No \(snapshot.provider.displayName) usage found yet"
+            if snapshot.hasUsage && (snapshot.sourceCoverage?.isPartial == true || snapshot.sourceReadPending == true) {
+                kind = .freshPartial
+                detail = "Some \(snapshot.provider.displayName) history could not be counted"
+            } else {
+                kind = snapshot.hasUsage ? .freshComplete : .noUsage
+                detail = snapshot.hasUsage ? "Updates as \(snapshot.provider.displayName) writes" : "No \(snapshot.provider.displayName) usage found yet"
+            }
         } else if record?.outcome == .permissionRequired {
             kind = .permissionRequired
             detail = record?.error ?? "Codex data needs permission"
@@ -38,7 +43,7 @@ struct SnapshotHealth: Equatable {
         } else if record?.widgetReloadPending == true {
             kind = .freshPartial
             detail = "Widget refresh is queued"
-        } else if let generatedAt = snapshot.generatedAt,
+        } else if let generatedAt = [snapshot.generatedAt, record?.lastSuccess].compactMap({ $0 }).max(),
                   Date().timeIntervalSince(generatedAt) > 10 * 60 {
             kind = .staleCached
             detail = "Showing the latest cached snapshot"
@@ -48,7 +53,7 @@ struct SnapshotHealth: Equatable {
         } else if snapshot.accountLifetimeTokens == nil {
             kind = .freshPartial
             detail = "Account token total is unavailable"
-        } else if snapshot.accountUsageObservedAt.map({ Date().timeIntervalSince($0) > 180 }) != false {
+        } else if [snapshot.accountUsageObservedAt, record?.lastAccountSuccess].compactMap({ $0 }).max().map({ Date().timeIntervalSince($0) > 180 }) != false {
             kind = .freshPartial
             detail = "Account token total is cached"
         } else if snapshot.accountDays(for: .lifetime) == nil {
@@ -85,7 +90,7 @@ struct SnapshotHealth: Equatable {
     var symbol: String {
         switch kind {
         case .noUsage: "circle.dashed"
-        case .refreshing: "arrow.trianglehead.2.clockwise.rotate.90"
+        case .refreshing: "arrow.triangle.2.circlepath"
         case .freshComplete: "checkmark.circle.fill"
         case .freshPartial: "circle.lefthalf.filled"
         case .staleCached: "clock.badge.exclamationmark"
@@ -107,10 +112,10 @@ struct SnapshotHealth: Equatable {
 }
 
 struct DataHealthView: View {
-    @Binding var snapshot: CodexUsageSnapshot
-    @Binding var record: BackgroundRefreshRecord?
-    @Binding var isRefreshing: Bool
-    @State private var message = "Using the latest stored refresh record."
+    var snapshot: CodexUsageSnapshot
+    var record: BackgroundRefreshRecord?
+    var isRefreshing: Bool
+    var refresh: () -> Void
 
     private var health: SnapshotHealth {
         SnapshotHealth(snapshot: snapshot, record: record, isRefreshing: isRefreshing)
@@ -131,12 +136,12 @@ struct DataHealthView: View {
 
             Divider()
 
-            healthRow("Last success", date: record?.lastSuccess)
+            if snapshot.provider == .codex { healthRow("Last success", date: record?.lastSuccess) }
             healthRow("Snapshot", date: snapshot.generatedAt)
             if snapshot.accountLifetimeTokens != nil {
                 healthRow("Account usage", date: snapshot.accountUsageObservedAt)
             }
-            healthRow("Widget reload", date: record?.widgetReloadRequestedAt)
+            if snapshot.provider == .codex { healthRow("Widget reload", date: record?.widgetReloadRequestedAt) }
             if record?.widgetSyncPending == true {
                 Text("Widget sync failed; the next refresh will retry.")
                     .font(.caption)
@@ -153,11 +158,6 @@ struct DataHealthView: View {
             }
             .font(.caption)
 
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
             Button {
                 refresh()
             } label: {
@@ -166,13 +166,14 @@ struct DataHealthView: View {
             }
             .buttonStyle(.borderedProminent)
             .disabled(isRefreshing)
-            .accessibilityHint("Waits for Codex usage sources and WidgetKit to finish refreshing")
+            .accessibilityHint("Refreshes \(snapshot.provider.displayName) usage")
         }
         .padding(AppSpacing.md)
         .frame(width: 320)
     }
 
     private var sourceLabel: String {
+        if snapshot.provider != .codex { return "Local \(snapshot.provider.displayName) data" }
         if record?.outcome == .permissionRequired { return "Permission blocked" }
         if record?.outcome == .failed { return "Read failed" }
         if snapshot.sourceReadPending == true || record?.sourceFingerprint?.hasSuffix("|pending-source-read") == true {
@@ -193,19 +194,60 @@ struct DataHealthView: View {
         }
         .font(.caption)
     }
+}
 
-    private func refresh() {
-        guard !isRefreshing else { return }
-        isRefreshing = true
-        message = "Reading Codex usage and updating WidgetKit…"
-        Task {
-            let result = await RefreshCoordinator.shared.refresh(trigger: .manual, force: true)
-            if let refreshed = result.snapshot {
-                snapshot = refreshed
+/// Source information for the combined view is about local coverage. Account
+/// limits and widget delivery still belong to the individual agent popover.
+struct AgentSourcesView: View {
+    let snapshots: [UsageProvider: CodexUsageSnapshot]
+    let record: BackgroundRefreshRecord?
+    let t3: T3Usage
+    let tracksAgents: Bool
+    let manage: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.sm) {
+            Text("Usage sources").font(.headline)
+            Text("Overview counts local sessions on this Mac. The last 7 days include today. Codex account totals are available in Trends.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(UsageProvider.allCases) { agent in
+                Divider()
+                HStack(alignment: .firstTextBaseline, spacing: AppSpacing.xs) {
+                    Circle().fill(agent.chartColor).frame(width: 9, height: 9)
+                    Text(agent.displayName).fontWeight(.medium)
+                    Spacer(minLength: 4)
+                    Text(detail(agent)).font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
             }
-            record = BackgroundRefreshAgent.loadRecord()
-            message = result.message
-            isRefreshing = false
+            Divider()
+            VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                Text("T3 Code").fontWeight(.medium)
+                Text(t3.status == .connected
+                     ? "\(t3.sessionCount) distinct sessions in the last 7 days. Matched sessions count once under their agent."
+                     : t3.status.detail)
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Manage tracking", action: manage)
         }
+        .padding(AppSpacing.md)
+        .frame(width: 330)
+    }
+
+    private func detail(_ provider: UsageProvider) -> String {
+        if provider != .codex && !tracksAgents { return "Tracking off" }
+        if provider == .codex {
+            if record?.outcome == .permissionRequired { return "Review access in Settings" }
+            if record?.outcome == .failed { return "Last refresh failed" }
+        }
+        guard let snapshot = snapshots[provider] else { return "No local data yet" }
+        if snapshot.sourceCoverage?.isPartial == true { return "Partial history · some log entries skipped" }
+        if snapshot.sourceReadPending == true { return "Local read pending" }
+        guard let date = snapshot.lastUpdated ?? snapshot.activityDays.map(\.date).max() else { return "No local sessions" }
+        return "Last activity \(date.formatted(date: .abbreviated, time: .shortened))"
     }
 }

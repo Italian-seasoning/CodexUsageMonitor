@@ -54,7 +54,7 @@ actor RefreshCoordinator {
             if trigger != .manual && trigger != .launch {
                 guard await isSourceAppRunning() else {
                     return RefreshResult(outcome: .unchanged, snapshot: nil,
-                        message: "Automatic refresh is paused while ChatGPT and Codex are closed.")
+                        message: "Automatic refresh is paused while ChatGPT, Codex and T3 Code are closed.")
                 }
             }
             return await engine(trigger, force)

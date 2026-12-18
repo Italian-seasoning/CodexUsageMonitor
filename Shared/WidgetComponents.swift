@@ -65,6 +65,8 @@ struct WidgetSemanticContent: Equatable, Sendable {
     var chart: WidgetChartContent?
     var freshness: WidgetFreshness
     var fraction: Double? = nil
+    var symbol = "chart.bar.fill"
+    var observedAt: Date?
 }
 
 struct WidgetHero: View {
@@ -76,9 +78,9 @@ struct WidgetHero: View {
         VStack(alignment: .leading, spacing: compact ? 2 : 4) {
             Text(content.heroValue)
                 .font(.system(
-                    size: content.heroValue.count > 12 ? 20 : compact ? 30 : 40,
+                    size: content.heroValue.count > 12 ? 20 : compact ? 32 : 42,
                     weight: .semibold,
-                    design: .default
+                    design: .rounded
                 ))
                 .tracking(-0.8)
                 .monospacedDigit()
@@ -88,7 +90,7 @@ struct WidgetHero: View {
             Text(content.heroLabel)
                 .font(.system(size: compact ? WidgetTypeScale.label : WidgetTypeScale.body, weight: .medium))
                 .foregroundStyle(palette.secondary)
-                .lineLimit(compact ? 1 : 2)
+                .lineLimit(2).minimumScaleFactor(0.85)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(content.heroLabel), \(content.heroValue)")
@@ -128,19 +130,21 @@ struct WidgetMiniBars: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let maxValue = max(chart.points.map(\.value).max() ?? 0, 1)
-            HStack(alignment: .bottom, spacing: 3) {
+            let maximum = max(chart.points.map(\.value).max() ?? 0, 0.000001)
+            HStack(alignment: .bottom, spacing: 4) {
                 ForEach(displayedPoints) { point in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(point.id == chart.points.last?.id ? palette.accent : palette.highlight.opacity(0.32))
-                        .frame(
-                            maxWidth: chart.points.count == 1 ? 12 : .infinity,
-                            minHeight: 3,
-                            maxHeight: max(3, geometry.size.height * point.value / maxValue)
-                        )
+                    let latest = point.id == chart.points.last?.id
+                    let height = max(2, geometry.size.height * point.value / maximum)
+                    ZStack(alignment: .bottom) {
+                        Capsule().fill(palette.track.opacity(0.45))
+                        Capsule()
+                            .fill(palette.accent.opacity(latest ? 1 : 0.55).gradient)
+                            .frame(height: height)
+                    }
+                    .frame(maxWidth: displayedPoints.count < 4 ? 28 : .infinity)
                 }
             }
-            .frame(maxHeight: .infinity, alignment: .bottom)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement()
         .accessibilityLabel(chart.accessibilitySummary)
@@ -340,12 +344,13 @@ struct WidgetValueGrid: View {
             spacing: 8
         ) {
             ForEach(Array(values.enumerated()), id: \.offset) { _, item in
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Rectangle().fill(palette.separator).frame(height: 1).padding(.bottom, 1)
                     Text(item.value)
-                        .font(.system(size: WidgetTypeScale.value, weight: .semibold))
+                        .font(.system(size: WidgetTypeScale.value, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.85)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
                     Text(item.label)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(palette.secondary)

@@ -4,6 +4,24 @@ import Testing
 
 @Suite
 struct RefreshCoordinatorTests {
+    @Test("Astra prices cached inputs and applies the long rate only above 272K per request")
+    func astraCost() throws {
+        let price = try #require(ModelPricingCatalog.pricing(for: "gpt-6.3-astra-2026-12-01"))
+        var usage = TokenUsage(input: 272_000, cachedInput: 270_000, output: 1000, reasoningOutput: 100, total: 273_000)
+        #expect(abs(price.estimatedCost(for: usage) - 0.164) < 0.000001)
+        usage.input += 1
+        usage.total += 1
+        #expect(abs(price.estimatedCost(for: usage) - 0.308016) < 0.000001)
+    }
+
+    @Test("Blocked widget copies still request a timeline from the direct snapshot")
+    func blockedWidgetMirror() {
+        var requests = 0
+        let mirrored = CodexWidgetReloader.reloadAll(sync: { false }, request: { requests += 1 })
+        #expect(!mirrored)
+        #expect(requests == 1)
+    }
+
     @MainActor
     @Test("An index created after monitoring starts refreshes without a polling fallback")
     func newlyCreatedSessionIndexTriggersRefresh() async throws {
@@ -303,7 +321,7 @@ struct RefreshCoordinatorTests {
     func widgetSyncRetry() {
         #expect(SnapshotRefresh.shouldReloadWidget(outcome: .unchanged, trigger: .backgroundAgent, syncPending: true))
         #expect(!SnapshotRefresh.shouldReloadWidget(outcome: .unchanged, trigger: .launch, syncPending: false))
-        #expect(!SnapshotRefresh.shouldReloadWidget(outcome: .unchanged, trigger: .manual, syncPending: false))
+        #expect(SnapshotRefresh.shouldReloadWidget(outcome: .unchanged, trigger: .manual, syncPending: false))
         #expect(!SnapshotRefresh.shouldReloadWidget(outcome: .unchanged, trigger: .backgroundAgent, syncPending: false))
         let now = Date()
         #expect(SnapshotRefresh.shouldReloadWidget(outcome: .updated, trigger: .sourceChange, syncPending: false, lastRequested: now, now: now))

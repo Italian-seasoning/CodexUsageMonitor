@@ -50,14 +50,6 @@ struct CodexUsageWidgetView: View {
             monochrome: entry.configuration.theme == .monochrome,
             now: entry.date
         )
-        .overlay(alignment: .bottomTrailing) {
-            if let observedAt = entry.snapshot.generatedAt {
-                Text("Snapshot \(observedAt.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.system(size: 8))
-                    .foregroundStyle(.secondary)
-                    .padding(3)
-            }
-        }
         .containerBackground(for: .widget) {
             if let customBackground {
                 CodexWidgetCustomImageBackground(image: customBackground, light: entry.configuration.theme == .runway)

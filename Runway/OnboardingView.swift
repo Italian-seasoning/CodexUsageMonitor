@@ -255,8 +255,8 @@ private struct SetupSheet: View {
                 symbol: model.unmetRequirements.isEmpty ? "checkmark.seal.fill" : "slider.horizontal.3",
                 title: model.unmetRequirements.isEmpty ? "You’re ready to go" : "Keep widgets up to date",
                 detail: model.unmetRequirements.isEmpty
-                    ? "The local reader and widget extension are ready. Updates run while Runway and ChatGPT or Codex are open; widgets keep their last snapshot after either app quits."
-                    : "Check the widget extension. Runway updates it while Runway and ChatGPT or Codex are open, or when you refresh manually."
+                    ? "The local reader and widget extension are ready. Updates run while Runway is open alongside ChatGPT, Codex or T3 Code; widgets keep their last snapshot after you quit."
+                    : "Check the widget extension. Runway updates it while Runway is open alongside ChatGPT, Codex or T3 Code, or when you refresh manually."
             )
 
             serviceRow(

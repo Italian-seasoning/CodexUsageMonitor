@@ -101,100 +101,6 @@ func sessionBrowserFiltering() {
     #expect(!SessionRange.today.includes(now.addingTimeInterval(1), now: now))
 }
 
-@Test("Glass workspace leaves a clear gutter and stretches only at its edge")
-func glassWorkspaceKeepsTransparentCutout() {
-    let rect = CGRect(x: 0, y: 0, width: 480, height: 500)
-    let closed = WorkspaceGlassShape(pull: 0, anchor: 250).path(in: rect)
-    let stretched = WorkspaceGlassShape(pull: 1, anchor: 250).path(in: rect)
-    #expect(closed.contains(CGPoint(x: 240, y: 250)))
-    #expect(!closed.contains(CGPoint(x: 50, y: 250)))
-    #expect(stretched.contains(CGPoint(x: 50, y: 250)))
-    #expect(!stretched.contains(CGPoint(x: 50, y: 60)))
-    #expect(!closed.contains(CGPoint(x: 479, y: 499)))
-}
-
-@Test("Dock hover covers full rows and remains vertically centered at every window size")
-func glassDockHoverGeometry() {
-    for windowHeight: CGFloat in [460, 500, 720] {
-        let top = (windowHeight - WorkspaceNavigationGeometry.height) / 2
-        for (index, section) in AppSection.allCases.enumerated() {
-            let y = top + 7 + CGFloat(index) * WorkspaceNavigationGeometry.rowHeight
-            for x: CGFloat in [12.5, 20, 41, 62, 69.5] {
-                for offset: CGFloat in [0.5, 24.5, 48.5] {
-                    #expect(WorkspaceNavigationGeometry.section(at: CGPoint(x: x, y: y + offset), height: windowHeight) == section)
-                }
-            }
-        }
-        #expect(WorkspaceNavigationGeometry.section(at: CGPoint(x: 41, y: top + 1), height: windowHeight) == AppSection.allCases.first)
-        #expect(WorkspaceNavigationGeometry.section(at: CGPoint(x: 41, y: windowHeight - top - 1), height: windowHeight) == AppSection.allCases.last)
-        #expect(WorkspaceNavigationGeometry.section(at: CGPoint(x: 71, y: windowHeight / 2), height: windowHeight) == nil)
-        #expect(WorkspaceNavigationGeometry.section(at: CGPoint(x: 41, y: top - 1), height: windowHeight) == nil)
-        #expect(WorkspaceNavigationGeometry.isEdge(CGPoint(x: 80, y: windowHeight / 2), height: windowHeight))
-        #expect(!WorkspaceNavigationGeometry.isEdge(CGPoint(x: 100, y: windowHeight / 2), height: windowHeight))
-    }
-}
-
-@Test("Pointer-only edge pull snaps without a click and trackpad gestures have independent thresholds")
-@MainActor
-func glassEdgeMouseTracking() throws {
-    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 480, height: 500), styleMask: .borderless, backing: .buffered, defer: false)
-    let view = GlassEdgeCaptureView(frame: CGRect(x: 0, y: 0, width: 480, height: 500))
-    window.contentView = view
-    defer { view.stopMonitoring(); window.contentView = nil }
-    var revealedAt: CGFloat?
-    var pull: CGFloat = 0
-    var haptics = 0
-    view.onPull = { progress, _ in pull = progress }
-    view.onReveal = { revealedAt = $0 }
-    view.onSnapFeedback = { haptics += 1 }
-    func event(_ type: NSEvent.EventType, x: CGFloat, y: CGFloat) throws -> NSEvent {
-        try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 500 - y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
-    }
-    #expect(view.handle(try event(.mouseMoved, x: 80, y: 250)) != nil)
-    #expect(revealedAt == nil)
-    _ = view.handle(try event(.mouseMoved, x: 64, y: 250))
-    #expect(pull == 0.5)
-    _ = view.handle(try event(.mouseMoved, x: 110, y: 250))
-    #expect(pull == 0)
-    _ = view.handle(try event(.mouseMoved, x: 80, y: 250))
-    _ = view.handle(try event(.mouseMoved, x: 48, y: 250))
-    #expect(revealedAt == 250)
-    #expect(haptics == 1)
-    _ = view.handle(try event(.mouseMoved, x: 40, y: 250))
-    #expect(haptics == 1)
-    view.railOpen = true
-    view.railOpen = false
-    revealedAt = nil
-    #expect(view.handle(try event(.leftMouseDown, x: 80, y: 250)) != nil)
-    #expect(view.handle(try event(.leftMouseDragged, x: 20, y: 250)) != nil)
-    #expect(revealedAt == nil)
-    #expect(view.hitTest(CGPoint(x: 80, y: 250)) == nil)
-    let edge = CGPoint(x: 80, y: 250)
-    #expect(!view.handleScroll(at: edge, outwardDelta: 10, verticalDelta: 30, precise: true, phase: .began, momentum: false))
-    #expect(!view.handleScroll(at: edge, outwardDelta: 50, verticalDelta: 0, precise: false, phase: .began, momentum: false))
-    #expect(!view.handleScroll(at: CGPoint(x: 200, y: 250), outwardDelta: 50, verticalDelta: 0, precise: true, phase: .began, momentum: false))
-    #expect(view.handleScroll(at: edge, outwardDelta: 24, verticalDelta: 0, precise: true, phase: .began, momentum: false))
-    #expect(pull == 0.5)
-    #expect(view.handleScroll(at: edge, outwardDelta: 0, verticalDelta: 0, precise: true, phase: .ended, momentum: false))
-    #expect(pull == 0)
-    #expect(revealedAt == nil)
-    #expect(view.handleScroll(at: edge, outwardDelta: 48, verticalDelta: 0, precise: true, phase: .began, momentum: false))
-    #expect(revealedAt == 250)
-    #expect(haptics == 2)
-    #expect(!view.handleScroll(at: edge, outwardDelta: 100, verticalDelta: 0, precise: true, phase: .changed, momentum: true))
-    #expect(haptics == 2)
-    let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
-        charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-    var dismissed = false
-    view.onDismiss = { dismissed = true }
-    #expect(view.handle(escape) == nil)
-    #expect(dismissed)
-    #expect(view.handle(escape) != nil)
-    #expect(view.accessibilityPerformPress())
-    #expect(haptics == 3)
-}
-
 @Test("Automatic phone-topic reads cannot display a Keychain password prompt")
 func phoneTopicReadsAreNoninteractive() {
     #expect((NtfyTopicStore.readQuery()[kSecUseAuthenticationContext] as? LAContext)?.interactionNotAllowed == true)
@@ -225,10 +131,12 @@ func emptySnapshotStartsAtZero() {
     #expect(CodexUsageSnapshot.empty.lifetime.total == 0)
 }
 
-@Test("Only the ChatGPT and Codex desktop apps enable automatic monitoring")
+@Test("ChatGPT, Codex and T3 Code enable automatic monitoring")
 func desktopActivityGate() {
     #expect(SourceChangeMonitor.isSourceApplication(bundleIdentifier: "com.openai.codex"))
     #expect(SourceChangeMonitor.isSourceApplication(bundleIdentifier: "com.openai.chat"))
+    #expect(SourceChangeMonitor.isSourceApplication(bundleIdentifier: "com.t3tools.t3code"))
+    #expect(!SourceChangeMonitor.isSourceApplication(bundleIdentifier: "com.t3tools.t3code.helper"))
     #expect(!SourceChangeMonitor.isSourceApplication(bundleIdentifier: nil))
     #expect(!SourceChangeMonitor.isSourceApplication(bundleIdentifier: "com.codexusage.CodexUsageMonitor"))
 }

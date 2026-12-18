@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var wakeObserver: NSObjectProtocol?
     private var dataAccessObserver: NSObjectProtocol?
     private var claudeObserver: NSObjectProtocol?
+    private var accountTimer: Timer?
     private let sourceChangeMonitor = SourceChangeMonitor()
     private let agentMonitors = [SourceChangeMonitor(agent: .claude), SourceChangeMonitor(agent: .opencode)]
     private var activationScheduled = false
@@ -69,8 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             forName: NSWorkspace.didWakeNotification,
             object: nil,
             queue: .main
-        ) { _ in
-            Task { _ = await RefreshCoordinator.shared.refresh(trigger: .wake) }
+        ) { [weak self] _ in
+            self?.requestRefresh(.wake)
         }
         // One refresh at launch, so a login launch updates widgets and the droplet
         // even when the window never comes to the front.
@@ -85,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        accountTimer?.invalidate()
         sourceChangeMonitor.stop()
         agentMonitors.forEach { $0.stop() }
         if let compactObserver { NotificationCenter.default.removeObserver(compactObserver) }
@@ -123,8 +125,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func updateSourceMonitoring() {
         if OnboardingStateStore.hasCurrentCodexDataAccess() && SourceChangeMonitor.isSourceAppRunning {
             sourceChangeMonitor.start()
+            // Account usage and resets can change without a local session write.
+            if accountTimer == nil {
+                let timer = Timer(timeInterval: 90, repeats: true) { _ in
+                    Task { _ = await RefreshCoordinator.shared.refresh(trigger: .fallbackTimer) }
+                }
+                timer.tolerance = 10
+                RunLoop.main.add(timer, forMode: .common)
+                accountTimer = timer
+            }
             requestRefresh(.launch)
         } else {
+            accountTimer?.invalidate()
+            accountTimer = nil
             sourceChangeMonitor.stop()
         }
     }
@@ -159,14 +172,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         if window == nil {
             let window = GlassWorkspaceWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 480, height: 500),
+                contentRect: NSRect(origin: .zero, size: WorkspaceLayout.initial),
                 styleMask: [.borderless, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
                 defer: false
             )
             window.title = "Runway"
             window.identifier = NSUserInterfaceItemIdentifier("Runway.MainWindow")
-            window.minSize = NSSize(width: 448, height: 460)
+            window.minSize = WorkspaceLayout.minimum
             window.isOpaque = false
             window.backgroundColor = .clear
             // ContentView applies the selected theme on the main actor.
@@ -179,10 +192,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.isReleasedWhenClosed = false
             window.isRestorable = false
             window.delegate = self
-            window.contentView = NSHostingView(
+            let host = NSHostingView(
                 rootView: CodexUsageRootView()
                     .environmentObject(RunwayApp.sharedSettingsModel)
             )
+            host.safeAreaRegions = []
+            window.contentView = host
             window.center()
             self.window = window
         }
