@@ -1,6 +1,37 @@
 import AppKit
 import SwiftUI
 
+// Stored theme identifiers stay stable across the workspace and WidgetKit.
+extension WidgetTheme {
+    var usesLightSurface: Bool { self == .runway || self == .frostedWhite }
+
+    var surface: Color {
+        switch self {
+        case .runway: Color(red: 0.985, green: 0.965, blue: 0.925)
+        case .rain: Color(red: 0.095, green: 0.11, blue: 0.09)
+        case .crimson: Color(red: 0.15, green: 0.095, blue: 0.13)
+        case .classicRed: Color(red: 0.065, green: 0.061, blue: 0.062)
+        case .autumn: Color(red: 0.16, green: 0.10, blue: 0.075)
+        case .darkGlass: Color(white: 0.105)
+        case .frostedWhite: Color(red: 0.99, green: 0.98, blue: 0.95)
+        case .monochrome: Color(white: 0.08)
+        }
+    }
+
+    var ink: Color {
+        switch self {
+        case .runway: Color(red: 0.64, green: 0.225, blue: 0.085)
+        case .rain: Color(red: 0.72, green: 0.86, blue: 0.61)
+        case .crimson: Color(red: 1, green: 0.65, blue: 0.76)
+        case .classicRed: Color(red: 1, green: 0.34, blue: 0.34)
+        case .autumn: Color(red: 1, green: 0.715, blue: 0.44)
+        case .darkGlass: Color(red: 0.85, green: 0.79, blue: 0.99)
+        case .frostedWhite: Color(red: 0.31, green: 0.27, blue: 0.25)
+        case .monochrome: .white
+        }
+    }
+}
+
 struct WidgetStylePalette {
     var primary: Color
     var secondary: Color
@@ -56,58 +87,23 @@ struct CodexWidgetStyleBackground: View {
             colorScheme: colorScheme
         )
 
+        let light = theme.usesLightSurface
+        let base = theme.surface
         switch style {
         case .precisionInstrument:
-            let colors = switch theme {
-            case .runway:
-                [Color(red: 1, green: 0.98, blue: 0.94), Color(red: 0.94, green: 0.90, blue: 0.84)]
-            case .crimson:
-                [Color(red: 0.025, green: 0.25, blue: 0.28), Color(red: 0.015, green: 0.08, blue: 0.13)]
-            case .classicRed:
-                [Color(red: 0.065, green: 0.058, blue: 0.062), Color(red: 0.018, green: 0.018, blue: 0.022)]
-            case .rain:
-                [Color(red: 0.08, green: 0.19, blue: 0.24), Color(red: 0.03, green: 0.07, blue: 0.10)]
-            case .autumn:
-                [Color(red: 0.24, green: 0.14, blue: 0.08), Color(red: 0.09, green: 0.055, blue: 0.04)]
-            default:
-                [Color(red: 0.055, green: 0.058, blue: 0.07), Color(red: 0.025, green: 0.028, blue: 0.035)]
+            base.overlay {
+                LinearGradient(colors: [palette.accent.opacity(monochrome ? 0 : 0.075), .clear,
+                                        .black.opacity(light ? 0.04 : 0.26)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
             }
-            LinearGradient(
-                colors: colors,
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
         case .nativeGlass:
-            let base = switch theme {
-            case .runway: Color(red: 0.98, green: 0.95, blue: 0.90)
-            case .frostedWhite where colorScheme == .light: Color(red: 0.95, green: 0.96, blue: 0.98)
-            case .crimson: Color(red: 0.035, green: 0.19, blue: 0.22)
-            case .classicRed: Color(red: 0.095, green: 0.09, blue: 0.10)
-            case .rain: Color(red: 0.16, green: 0.26, blue: 0.32)
-            case .autumn: Color(red: 0.28, green: 0.23, blue: 0.18)
-            default: Color(red: 0.13, green: 0.14, blue: 0.17)
-            }
-            ZStack {
-                base
-                LinearGradient(
-                    colors: [
-                        palette.accent.opacity(monochrome ? 0 : 0.18),
-                        Color.white.opacity(colorScheme == .dark ? 0.035 : 0.16),
-                        Color.clear
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+            base.overlay {
+                LinearGradient(colors: [palette.accent.opacity(monochrome ? 0 : 0.095),
+                                        Color.white.opacity(light ? 0.18 : 0.025), .clear],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
             }
         case .signalGrid:
-            switch theme {
-            case .runway: Color(red: 0.98, green: 0.95, blue: 0.90)
-            case .crimson: Color(red: 0.018, green: 0.12, blue: 0.16)
-            case .classicRed: Color(red: 0.028, green: 0.027, blue: 0.032)
-            case .rain: Color(red: 0.035, green: 0.085, blue: 0.12)
-            case .autumn: Color(red: 0.13, green: 0.075, blue: 0.04)
-            default: Color(red: 0.045, green: 0.05, blue: 0.062)
-            }
+            base
         }
     }
 }
@@ -135,28 +131,16 @@ extension WidgetStylePalette {
         monochrome: Bool,
         colorScheme: ColorScheme
     ) -> Self {
-        let light = theme == .runway || (!monochrome && style == .nativeGlass && theme == .frostedWhite && colorScheme == .light)
-        let primary: Color = light ? .black : .white
-        let accent: Color
-        if monochrome || theme == .monochrome {
-            accent = primary
-        } else {
-            accent = switch theme {
-            case .runway: Color(red: 0.73, green: 0.29, blue: 0.055)
-            case .crimson: Color(red: 0.12, green: 0.82, blue: 0.79)
-            case .classicRed: Color(red: 1, green: 0.18, blue: 0.23)
-            case .rain: Color(red: 0.48, green: 0.76, blue: 0.91)
-            case .autumn: Color(red: 0.96, green: 0.64, blue: 0.35)
-            default: Color(red: 0.34, green: 0.64, blue: 1)
-            }
-        }
+        let light = theme.usesLightSurface
+        let primary = light ? Color(white: 0.105) : Color(white: 0.975)
+        let accent = monochrome || theme == .monochrome ? primary : theme.ink
         return WidgetStylePalette(
             primary: primary,
-            secondary: primary.opacity(light ? 0.62 : 0.67),
+            secondary: primary.opacity(light ? 0.74 : 0.76),
             accent: accent,
-            track: primary.opacity(light ? 0.12 : 0.2),
+            track: primary.opacity(light ? 0.12 : 0.16),
             separator: primary.opacity(light ? 0.1 : 0.11),
-            highlight: theme == .runway && !monochrome ? Color(red: 0.49, green: 0.29, blue: 0.68) : accent
+            highlight: theme == .runway && !monochrome ? Color(red: 0.22, green: 0.385, blue: 0.255) : accent
         )
     }
 }

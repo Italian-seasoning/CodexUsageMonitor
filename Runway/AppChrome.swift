@@ -196,46 +196,27 @@ enum AppPalette {
 extension AppTheme {
     var colorScheme: ColorScheme { self == .runway ? .light : .dark }
 
-    var label: String {
+    var widgetTheme: WidgetTheme {
         switch self {
-        case .crimson: "Summer"
-        case .classicRed: "Classic Red"
-        case .graphite: "Graphite"
-        case .rain: "Vancouver Rain"
-        case .autumn: "Autumn"
-        case .runway: "Runway Glass"
+        case .crimson: .crimson
+        case .classicRed: .classicRed
+        case .graphite: .darkGlass
+        case .rain: .rain
+        case .autumn: .autumn
+        case .runway: .runway
         }
     }
 
-    var accent: Color {
-        switch self {
-        case .crimson: Color(red: 0.12, green: 0.78, blue: 0.76)
-        case .classicRed: Color(red: 0.98, green: 0.16, blue: 0.21)
-        case .graphite: Color(red: 0.42, green: 0.67, blue: 1)
-        case .rain: Color(red: 0.48, green: 0.76, blue: 0.91)
-        case .autumn: Color(red: 0.96, green: 0.64, blue: 0.35)
-        case .runway: Color(red: 0.73, green: 0.29, blue: 0.055)
-        }
-    }
-
-    /// Thin marks need more luminance than a filled control, especially on
-    /// translucent dark themes. Multiseries colors keep their identity across themes.
-    var chartAccent: Color {
-        switch self {
-        case .classicRed: Color(red: 1, green: 0.46, blue: 0.48)
-        case .graphite: Color(red: 0.48, green: 0.73, blue: 1)
-        case .crimson: Color(red: 0.22, green: 0.84, blue: 0.80)
-        case .autumn: Color(red: 1, green: 0.70, blue: 0.39)
-        case .runway, .rain: accent
-        }
-    }
+    var label: String { widgetTheme.label }
+    var accent: Color { widgetTheme.ink }
+    var chartAccent: Color { self == .classicRed ? Color(red: 1, green: 0.46, blue: 0.48) : accent }
 
     func agentColor(_ provider: UsageProvider) -> Color {
         let light = self == .runway
         switch provider {
         case .codex:
-            return light ? Color(red: 0.025, green: 0.40, blue: 0.47)
-                         : Color(red: 0.40, green: 0.80, blue: 0.94)
+            return light ? Color(red: 0.17, green: 0.395, blue: 0.23)
+                         : Color(red: 0.64, green: 0.86, blue: 0.61)
         case .claude:
             return light ? Color(red: 0.70, green: 0.28, blue: 0.04)
                          : Color(red: 1, green: 0.67, blue: 0.40)
@@ -245,24 +226,13 @@ extension AppTheme {
         }
     }
 
-    var windowTint: Color {
-        switch self {
-        case .crimson: Color(red: 0.015, green: 0.12, blue: 0.15).opacity(0.72)
-        case .classicRed: Color(red: 0.035, green: 0.033, blue: 0.038).opacity(0.82)
-        case .graphite: Color(red: 0.035, green: 0.045, blue: 0.07).opacity(0.76)
-        case .rain: Color(red: 0.035, green: 0.09, blue: 0.16).opacity(0.74)
-        case .autumn: Color(red: 0.13, green: 0.075, blue: 0.055).opacity(0.7)
-        case .runway: Color(red: 1, green: 0.98, blue: 0.945).opacity(0.82)
-        }
-    }
+    var windowTint: Color { widgetTheme.surface.opacity(self == .runway ? 0.88 : 0.90) }
 
     var panelTint: Color {
         switch self {
-        case .crimson: Color(red: 0.02, green: 0.21, blue: 0.24).opacity(0.26)
-        case .classicRed: Color(red: 0.11, green: 0.105, blue: 0.115).opacity(0.34)
-        case .graphite: Color(red: 0.075, green: 0.095, blue: 0.14).opacity(0.3)
-        case .rain, .autumn: accent.opacity(0.055)
-        case .runway: Color(red: 1, green: 0.97, blue: 0.91).opacity(0.22)
+        case .classicRed, .graphite: Color(white: 0.18).opacity(0.34)
+        case .runway: Color.white.opacity(0.36)
+        case .crimson, .rain, .autumn: accent.opacity(0.055)
         }
     }
 
@@ -282,12 +252,12 @@ extension AppTheme {
 
     var gradientLeading: Color {
         switch self {
-        case .crimson: Color(red: 1, green: 0.68, blue: 0.27)
+        case .crimson: Color(red: 0.79, green: 0.38, blue: 0.545)
         case .classicRed: Color(red: 1, green: 0.36, blue: 0.28)
-        case .graphite: Color(red: 0.3, green: 0.42, blue: 0.64)
-        case .rain: Color(red: 0.26, green: 0.43, blue: 0.51)
+        case .graphite: Color(red: 0.53, green: 0.46, blue: 0.65)
+        case .rain: Color(red: 0.36, green: 0.52, blue: 0.32)
         case .autumn: Color(red: 0.63, green: 0.30, blue: 0.15)
-        case .runway: Color(red: 0.57, green: 0.36, blue: 0.76)
+        case .runway: Color(red: 0.78, green: 0.405, blue: 0.175)
         }
     }
 }

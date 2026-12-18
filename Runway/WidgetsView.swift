@@ -67,7 +67,7 @@ struct WidgetsView: View {
             let scale = min(1, geometry.size.width / frame.width, height / frame.height)
             ZStack {
                 if currentConfiguration.backgroundMode == .customImage, let customBackgroundImage {
-                    CodexWidgetCustomImageBackground(image: customBackgroundImage, light: currentConfiguration.theme == .runway)
+                    CodexWidgetCustomImageBackground(image: customBackgroundImage, light: currentConfiguration.theme.usesLightSurface)
                 } else {
                     CodexWidgetStyleBackground(style: currentConfiguration.style,
                         theme: currentConfiguration.theme, monochrome: currentConfiguration.theme == .monochrome)
@@ -541,7 +541,7 @@ private struct DesktopWidgetPreview: View {
     @ViewBuilder
     private var widgetBackground: some View {
         if usesCustomBackground, let customBackground {
-            CodexWidgetCustomImageBackground(image: customBackground, light: configuration.theme == .runway)
+            CodexWidgetCustomImageBackground(image: customBackground, light: configuration.theme.usesLightSurface)
         } else {
             CodexWidgetStyleBackground(
                 style: configuration.style,
@@ -704,12 +704,12 @@ private extension CodexWidgetStyle {
 private extension WidgetPresetMode {
     var title: String {
         switch self {
-        case .rain: "Vancouver Rain"
-        case .autumn: "Autumn Glass"
-        case .summer: "Summer"
+        case .rain: "Moss"
+        case .autumn: "Ember"
+        case .summer: "Rosewood"
         case .classicRed: "Classic Red"
-        case .darkGlass: "Dark Glass"
-        case .frosted: "Frosted Coast"
+        case .darkGlass: "Graphite"
+        case .frosted: "Paper"
         case .signal: "Signal"
         case .saved: "Saved Preset"
         case .custom: "Custom"

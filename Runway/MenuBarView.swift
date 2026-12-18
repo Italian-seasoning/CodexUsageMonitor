@@ -199,9 +199,7 @@ struct CodexMenuBarView: View {
     var body: some View {
         ZStack {
             WindowBackdrop(light: settingsModel.settings.appTheme == .runway)
-            if settingsModel.settings.appTheme == .runway {
-                settingsModel.settings.appTheme.windowTint
-            }
+            settingsModel.settings.appTheme.windowTint
             VStack(alignment: .leading, spacing: AppSpacing.xs) {
                 HStack {
                     Label("Runway", systemImage: "terminal")

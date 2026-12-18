@@ -52,7 +52,7 @@ struct CodexUsageWidgetView: View {
         )
         .containerBackground(for: .widget) {
             if let customBackground {
-                CodexWidgetCustomImageBackground(image: customBackground, light: entry.configuration.theme == .runway)
+                CodexWidgetCustomImageBackground(image: customBackground, light: entry.configuration.theme.usesLightSurface)
             } else {
                 CodexWidgetStyleBackground(
                     style: entry.configuration.style,

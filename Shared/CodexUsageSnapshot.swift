@@ -994,14 +994,14 @@ enum WidgetTheme: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .crimson: "Summer"
+        case .crimson: "Rosewood"
         case .classicRed: "Classic Red"
         case .darkGlass: "Graphite"
         case .frostedWhite: "Paper"
         case .runway: "Runway Glass"
         case .monochrome: "System mono"
-        case .rain: "Vancouver Rain"
-        case .autumn: "Autumn"
+        case .rain: "Moss"
+        case .autumn: "Ember"
         }
     }
 }

@@ -336,6 +336,16 @@ struct WidgetConfigurationTests {
         #expect(result.dashboardArrangement == .activityFirst)
     }
 
+    @Test("Workspace and widget themes share their accents and preserve saved identifiers")
+    func sharedThemePalette() {
+        #expect(AppTheme(rawValue: "rain")?.label == "Moss")
+        for theme in AppTheme.allCases {
+            let palette = WidgetStylePalette.make(style: .nativeGlass, theme: theme.widgetTheme,
+                monochrome: false, colorScheme: theme.colorScheme)
+            #expect(palette.accent == theme.accent)
+        }
+    }
+
     @Test("Classic Red surfaces remain neutral and its gradient remains red")
     @MainActor
     func classicRedPanelTint() throws {
