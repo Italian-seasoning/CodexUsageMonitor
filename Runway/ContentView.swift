@@ -21,6 +21,8 @@ struct ContentView: View {
     @AppStorage("Runway.provider") private var provider = UsageProvider.codex
     @State private var snapshots: [UsageProvider: CodexUsageSnapshot] = [:]
     @State private var section = AppSection.overview
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var overviewAgent: UsageProvider?
     @State private var overviewScope = OverviewScope.usage
     @State private var t3Only = false
     @State private var t3 = T3Usage(status: .missing)
@@ -45,7 +47,7 @@ struct ContentView: View {
     private var snapshot: CodexUsageSnapshot { snapshots[provider] ?? .empty(for: provider) }
 
     var body: some View {
-        FloatingWorkspace(theme: theme, selection: section, open: $railOpen, select: select) {
+        FloatingWorkspace(theme: theme, selection: section, open: $railOpen, select: select, pageAgent: agentPaging) {
             VStack(spacing: 0) {
                 toolbar
                 Group {
@@ -93,6 +95,9 @@ struct ContentView: View {
             }
             if previous != enabled { reload() }
         }
+        .onChange(of: sources) { _, available in
+            if let overviewAgent, !available.contains(overviewAgent) { self.overviewAgent = nil }
+        }
         .onChange(of: settingsModel.settings.tracksClaude) { _, enabled in
             if !enabled {
                 snapshots = snapshots.filter { $0.key == .codex }
@@ -112,6 +117,7 @@ struct ContentView: View {
                 railOpen = false
                 section = .overview
                 overviewScope = .usage
+                overviewAgent = nil
                 t3Only = false
             }
         }
@@ -126,7 +132,7 @@ struct ContentView: View {
         switch section {
         case .overview:
             OverviewView(snapshots: snapshots, measure: overviewMeasure, t3: t3, scope: $overviewScope, t3Only: $t3Only,
-                         showAgent: showAgent, refresh: refresh)
+                         sources: sources, agent: $overviewAgent, showAgent: showAgent, refresh: refresh)
         case .analysis:
             ActivityView(snapshot: snapshot, health: health, selectedSessionID: $selectedSessionID, refresh: refresh)
         case .history: AnalysisView(snapshot: snapshot, health: health, selection: $analysisSelection)
@@ -223,6 +229,19 @@ struct ContentView: View {
         }
     }
 
+    private var agentPaging: ((Int) -> Void)? {
+        guard sources.count > 1, section != .widgets, section != .settings, !presentsDataHealth else { return nil }
+        return { step in
+            let pages: [UsageProvider?] = (section == .overview ? [nil] : []) + sources.map { Optional($0) }
+            guard let index = pages.firstIndex(of: section == .overview ? overviewAgent : provider),
+                  pages.indices.contains(index + step) else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                if section == .overview { overviewAgent = pages[index + step] }
+                else if let next = pages[index + step] { changeProvider(next) }
+            }
+        }
+    }
+
     @ViewBuilder private func providerPicker(compact: Bool) -> some View {
         if sources.count > 1 {
             let binding = Binding(get: { provider }, set: changeProvider)
@@ -242,7 +261,7 @@ struct ContentView: View {
                 .labelsHidden()
                 .frame(width: compact ? 101 : 116)
             }
-            .help("Choose which coding agent to show")
+            .help("Choose an agent or swipe horizontally with two fingers")
             .accessibilityLabel("Usage source")
         } else {
             Text(provider.displayName)

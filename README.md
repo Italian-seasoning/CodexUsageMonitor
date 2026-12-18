@@ -26,7 +26,7 @@ Original project: [Italian-seasoning/CodexUsageMonitor](https://github.com/Itali
 brew install --cask italian-seasoning/tap/runway
 ```
 
-Current preview: **4.2.2**. [Download the DMG](https://github.com/Italian-seasoning/CodexUsageMonitor/releases/download/v4.2.2/Runway-macOS.dmg).
+Current preview: **4.2.3**. [Download the DMG](https://github.com/Italian-seasoning/CodexUsageMonitor/releases/download/v4.2.3/Runway-macOS.dmg).
 
 Requires macOS 14 or newer on Apple silicon or Intel.
 
@@ -147,7 +147,11 @@ Release packaging and GitHub publishing are documented in
 
 ## Version
 
-Latest published Mac preview: **4.2.2**. Windows and Linux clients: **4.0.1**.
+Latest published Mac preview: **4.2.3**. Windows and Linux clients: **4.0.1**.
+
+4.2.3 adds two-finger horizontal swipes between agents in Overview, Activity, Trends,
+Sessions and Models. Start away from the left edge, which opens navigation.
+The menu bar has a new Runway icon, an icon-only mode and per-agent usage and limits.
 
 4.2.2 lets widgets fetch updates directly and retry missed reloads. Select Christmas
 in Settings → Appearance → App theme, or choose it separately for each size in Widgets.

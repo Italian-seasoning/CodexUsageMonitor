@@ -66,8 +66,11 @@ struct ForecastView: View {
     let refresh: () -> Void
     let t3Only: Bool
 
+    let agent: UsageProvider?
+
     private var agents: [UsageProvider] {
         UsageProvider.allCases.filter { provider in
+            guard agent == nil || agent == provider else { return false }
             if t3.days[provider]?.isEmpty == false { return true }
             guard let snapshot = snapshots[provider], snapshot.provider == provider else { return false }
             return snapshot.hasUsage || snapshot.rateLimits?.preferredWindow != nil

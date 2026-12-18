@@ -115,6 +115,38 @@ struct NavigationTests {
         #expect(move(220, open: true) == nil)
     }
 
+    @MainActor
+    @Test("The menu mark renders alone or beside a stable two-line status")
+    func menuMark() {
+        let mark = CodexMenuBarLabel.statusImage(lines: [], fractions: [], mode: .icon)
+        #expect(mark.isTemplate)
+        #expect(mark.size == NSSize(width: 18, height: 18))
+        #expect(mark.tiffRepresentation != nil)
+        for mode in [MenuBarDisplayMode.percentage, .meter, .reset] {
+            let image = CodexMenuBarLabel.statusImage(lines: ["5H 100%", "W 0%"], fractions: [1, 0], mode: mode)
+            #expect(image.isTemplate)
+            #expect(image.size.width > mark.size.width)
+            #expect(image.tiffRepresentation != nil)
+            let empty = CodexMenuBarLabel.statusImage(lines: ["5H —", "W —"], fractions: [nil, nil], mode: mode)
+            #expect(image.size == empty.size)
+        }
+    }
+
+    @Test("Agent swipes lock vertical intent and advance once per contact")
+    func agentSwipe() {
+        var swipe = AgentSwipe()
+        #expect(swipe.advance(x: 80, y: 0) == nil)
+        swipe.begin()
+        #expect(swipe.advance(x: 1, y: 10) == nil)
+        #expect(swipe.advance(x: -90, y: 0) == nil)
+        swipe.begin()
+        #expect(swipe.advance(x: -30, y: 1) == nil)
+        #expect(swipe.advance(x: -25, y: 2) == 1)
+        #expect(swipe.advance(x: -100, y: 0) == nil)
+        swipe.begin()
+        #expect(swipe.advance(x: 60, y: 0) == -1)
+    }
+
     @Test("Trackpad gestures must start horizontally near the edge, can reverse and cancel")
     func swipeGesture() {
         var gesture = SidebarGesture()
@@ -163,6 +195,9 @@ struct DashboardTests {
         codex.activityDays = [day]
         claude.activityDays = [day, DailyUsage(date: today.addingTimeInterval(-3600), usage: tokens, sessions: 1)]
         let usage = OverviewUsage(snapshots: [.codex: codex, .claude: claude], measure: .apiEquivalentCost, range: .month)
+        let filtered = OverviewUsage(snapshots: [.codex: codex, .claude: claude], measure: .apiEquivalentCost, agent: .claude)
+        #expect(filtered.agents.map(\.provider) == [.claude])
+        #expect(filtered.todayValue == 2)
         #expect(usage.points.count == 30)
         #expect(usage.todayValue == 4)
         #expect(usage.lineSamples.filter { $0.point.date == today }.map(\.value) == [2, 2])

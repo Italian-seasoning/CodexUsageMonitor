@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import Combine
 import SwiftUI
 
 extension AppPresenceMode {
@@ -21,6 +20,7 @@ extension AppPresenceMode {
 extension MenuBarDisplayMode {
     var label: String {
         switch self {
+        case .icon: "Icon only"
         case .percentage: "Remaining percentage"
         case .meter: "Meter"
         case .reset: "Reset time"
@@ -83,6 +83,30 @@ final class MenuBarSnapshotModel: ObservableObject {
     }
 }
 
+private enum RunwayMark {
+    static let image: NSImage = {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            let lines = NSBezierPath()
+            lines.lineWidth = 1.8
+            lines.lineCapStyle = .round
+            lines.lineJoinStyle = .round
+            lines.move(to: NSPoint(x: 1.5, y: 15.5))
+            lines.line(to: NSPoint(x: 6.5, y: 2.5))
+            lines.line(to: NSPoint(x: 11.5, y: 2.5))
+            lines.line(to: NSPoint(x: 16.5, y: 15.5))
+            lines.move(to: NSPoint(x: 9, y: 6))
+            lines.line(to: NSPoint(x: 9, y: 7.5))
+            lines.move(to: NSPoint(x: 9, y: 11.5))
+            lines.line(to: NSPoint(x: 9, y: 15))
+            NSColor.black.setStroke()
+            lines.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+}
+
 struct CodexMenuBarLabel: View {
     @ObservedObject var model: MenuBarSnapshotModel
     @EnvironmentObject private var settingsModel: CodexUsageSettingsModel
@@ -90,14 +114,26 @@ struct CodexMenuBarLabel: View {
     var body: some View {
         let stale = model.health.kind != .freshComplete && model.health.kind != .freshPartial
         let lines = labelLines
-        let image = Self.labelImage(lines: lines, fractions: labelFractions, mode: settingsModel.settings.menuBarDisplayMode)
-        Image(nsImage: image)
-            .resizable()
-            .frame(width: image.size.width, height: image.size.height)
+        let mode = settingsModel.settings.menuBarDisplayMode
+        Image(nsImage: Self.statusImage(lines: lines, fractions: labelFractions, mode: mode))
             .foregroundStyle(stale ? .secondary : .primary)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Codex usage")
+            .accessibilityLabel("Runway, Codex allowance")
             .accessibilityValue(lines.joined(separator: ", "))
+    }
+
+    static func statusImage(lines: [String], fractions: [Double?], mode: MenuBarDisplayMode) -> NSImage {
+        if mode == .icon { return RunwayMark.image }
+        let label = labelImage(lines: lines, fractions: fractions, mode: mode)
+        let mark = RunwayMark.image
+        let size = NSSize(width: label.size.width + 23, height: label.size.height)
+        let image = NSImage(size: size, flipped: false) { _ in
+            mark.draw(at: NSPoint(x: 0, y: (size.height - 18) / 2), from: .zero, operation: .sourceOver, fraction: 1)
+            label.draw(at: NSPoint(x: 23, y: 0), from: .zero, operation: .sourceOver, fraction: 1)
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     /// Draws the status item at the real menu bar height (taller on notched displays)
@@ -124,7 +160,7 @@ struct CodexMenuBarLabel: View {
                     let track = NSRect(x: prefixWidth + 4, y: top + (lineHeight - thickness) / 2, width: meterWidth, height: thickness)
                     NSColor.white.withAlphaComponent(0.35).setFill()
                     NSBezierPath(roundedRect: track, xRadius: thickness / 2, yRadius: thickness / 2).fill()
-                    if let fraction = fractions[index] {
+                    if let fraction = fractions[index], fraction > 0 {
                         var fill = track
                         fill.size.width = max(thickness, track.width * CGFloat(min(1, max(0, fraction))))
                         NSColor.white.setFill()
@@ -174,7 +210,7 @@ struct CodexMenuBarLabel: View {
     static func labelText(prefix: String, window: RateLimitWindow?, mode: MenuBarDisplayMode) -> String {
         guard let window else { return "\(prefix) —" }
         switch mode {
-        case .percentage:
+        case .percentage, .icon:
             return "\(prefix) \(Int(window.remainingPercent.rounded()))%"
         case .meter:
             let filled = min(5, max(0, Int(ceil(window.remainingPercent / 20))))
@@ -191,92 +227,108 @@ struct CodexMenuBarView: View {
     @ObservedObject var model: MenuBarSnapshotModel
     @EnvironmentObject private var settingsModel: CodexUsageSettingsModel
 
-    private var activity: CodexSessionActivity? {
-        model.snapshot.sessionActivity.first { $0.status() == "Working" } ?? model.snapshot.sessionActivity.first
+    @State private var selected = UsageProvider.codex
+
+    private var agents: [CodexUsageSnapshot] {
+        [model.snapshot] + (settingsModel.settings.tracksClaude ? model.agents : [])
     }
+
     private var accent: Color { settingsModel.settings.appTheme.accent }
 
     var body: some View {
-        ZStack {
-            WindowBackdrop(light: settingsModel.settings.appTheme == .runway)
-            settingsModel.settings.appTheme.windowTint
-            VStack(alignment: .leading, spacing: AppSpacing.xs) {
-                HStack {
-                    Label("Runway", systemImage: "terminal")
-                        .font(.system(size: AppTypeScale.label, weight: .semibold))
-                    Spacer()
-                    Text(activity?.status() ?? "Last recorded")
-                        .font(.system(size: AppTypeScale.micro)).foregroundStyle(.secondary)
-                }
-                if model.snapshot.rateLimits?.showsFiveHour == true {
-                    CompactLimitRow(title: "5-hour", window: model.snapshot.rateLimits?.fiveHour, accent: accent)
-                }
-                CompactLimitRow(title: "Weekly", window: model.snapshot.rateLimits?.weekly, accent: accent)
-                Divider()
-                let usage = activity?.usage ?? model.snapshot.currentSession
-                HStack {
-                    if !model.agents.isEmpty { Text("Codex").fontWeight(.medium) }
-                    Text("\(usage.total.compactTokenString) tokens").fontWeight(.semibold)
-                    Spacer()
-                    Text(ModelPricingCatalog.displayName(for: activity?.model ?? model.snapshot.currentModel))
-                        .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                }
-                .font(.system(size: AppTypeScale.caption)).monospacedDigit()
-                ForEach(model.agents, id: \.provider) { agent in
-                    agentRow(agent)
-                }
-                HStack {
-                    Circle().fill(model.health.color).frame(width: 5, height: 5)
-                    Text(model.manualStatus ?? model.health.title)
-                        .font(.system(size: AppTypeScale.micro)).foregroundStyle(.secondary)
-                        .help(model.health.detail)
-                    Spacer()
-                    Button { model.refresh() } label: {
-                        Group {
-                            if model.isRefreshing { ProgressView().controlSize(.small) }
-                            else { Image(systemName: "arrow.clockwise") }
-                        }
-                        .frame(width: 26, height: 26).contentShape(Rectangle())
+        let theme = settingsModel.settings.appTheme
+        let snapshot = agents.first { $0.provider == selected } ?? model.snapshot
+        let activity = snapshot.sessionActivity.first { $0.status() == "Working" } ?? snapshot.sessionActivity.first
+        let health = SnapshotHealth(snapshot: snapshot, record: selected == .codex ? model.refreshRecord : nil,
+                                    isRefreshing: model.isRefreshing)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(nsImage: RunwayMark.image).foregroundStyle(accent)
+                Text("Runway").font(.headline)
+                Spacer()
+                Circle().fill(health.color).frame(width: 6, height: 6)
+                Text(model.manualStatus ?? health.title).font(.caption).foregroundStyle(.secondary)
+                    .help(health.detail)
+            }
+            if agents.count > 1 {
+                Picker("Agent", selection: $selected) {
+                    ForEach(agents, id: \.provider) { item in
+                        Text(item.provider == .claude ? "Claude" : item.provider.displayName).tag(item.provider)
                     }
-                    .disabled(model.isRefreshing).help("Refresh now").accessibilityLabel("Refresh now")
-                    Button { NotificationCenter.default.post(name: .showCodexUsageCompactPreview, object: nil) } label: {
-                        Image(systemName: "arrow.up.forward.app")
+                }
+                .labelsHidden().pickerStyle(.segmented)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Tokens today").font(.caption).foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(snapshot.today.total.compactTokenString)
+                        .font(.system(size: 27, weight: .semibold, design: .rounded)).monospacedDigit()
+                    Spacer()
+                    Text(activity?.status() ?? "Last recorded").font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("\((activity?.usage ?? snapshot.currentSession).total.compactTokenString) in session")
+                        .fixedSize()
+                    Spacer()
+                    Text(ModelPricingCatalog.displayName(for: activity?.model ?? snapshot.currentModel))
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(12)
+            .background(accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+            if let limits = snapshot.rateLimits, limits.showsFiveHour || limits.weekly != nil {
+                if limits.showsFiveHour {
+                    CompactLimitRow(title: "5-hour", window: limits.fiveHour, accent: accent)
+                }
+                if let weekly = limits.weekly {
+                    CompactLimitRow(title: "Weekly", window: weekly, accent: accent)
+                }
+            } else {
+                Text("No allowance readings yet").font(.caption).foregroundStyle(.secondary)
+            }
+            Divider()
+            HStack(spacing: 10) {
+                Button { NotificationCenter.default.post(name: .showCodexUsageCompactPreview, object: nil) } label: {
+                    Label("Open Runway", systemImage: "arrow.up.forward.app")
+                }.foregroundStyle(accent)
+                Spacer()
+                Button { model.refresh() } label: {
+                    Group {
+                        if model.isRefreshing { ProgressView().controlSize(.small) }
+                        else { Image(systemName: "arrow.clockwise") }
                     }
-                    .help("Open workspace").accessibilityLabel("Open workspace")
-                    Menu {
-                        Picker("Menu label", selection: $settingsModel.settings.menuBarDisplayMode) {
-                            ForEach(MenuBarDisplayMode.allCases) { Text($0.label).tag($0) }
-                        }
-                        Divider()
-                        Button("Open workspace") {
-                            NotificationCenter.default.post(name: .showCodexUsageCompactPreview, object: nil)
-                        }
-                        CheckForUpdatesCommand()
-                        Button("Quit Runway") { NSApp.terminate(nil) }
-                    } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).fixedSize()
-                }.buttonStyle(.plain)
-            }.padding(AppSpacing.sm)
+                    .frame(width: 26, height: 26).contentShape(Rectangle())
+                }
+                .disabled(model.isRefreshing).help("Refresh now").accessibilityLabel("Refresh now")
+                Menu {
+                    Picker("Menu label", selection: $settingsModel.settings.menuBarDisplayMode) {
+                        ForEach(MenuBarDisplayMode.allCases) { Text($0.label).tag($0) }
+                    }
+                    Divider()
+                    Button("Open workspace") {
+                        NotificationCenter.default.post(name: .showCodexUsageCompactPreview, object: nil)
+                    }
+                    CheckForUpdatesCommand()
+                    Button("Quit Runway") { NSApp.terminate(nil) }
+                } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton).fixedSize()
+            }.buttonStyle(.plain)
         }
-        .frame(width: 280)
-        .preferredColorScheme(settingsModel.settings.appTheme.colorScheme)
-        .environment(\.colorScheme, settingsModel.settings.appTheme.colorScheme)
+        .padding(14)
+        .frame(width: 310)
+        .background {
+            ZStack {
+                WindowBackdrop(light: theme == .runway)
+                theme.windowTint
+            }
+        }
+        .preferredColorScheme(theme.colorScheme)
+        .environment(\.colorScheme, theme.colorScheme)
         .tint(accent)
         .onAppear { model.reload() }
-    }
-
-    private func agentRow(_ agent: CodexUsageSnapshot) -> some View {
-        let session = agent.sessionActivity.first
-        let working = session?.status() == "Working"
-        return HStack(spacing: AppSpacing.xs) {
-            Circle().fill(working ? AppPalette.positive : Color.secondary.opacity(0.4)).frame(width: 6, height: 6)
-            Text(agent.provider.displayName).fontWeight(.medium)
-            Spacer()
-            Text("\(agent.today.total.compactTokenString) today").monospacedDigit()
+        .onChange(of: agents.map(\.provider), initial: true) { _, available in
+            if !available.contains(selected) { selected = .codex }
         }
-        .font(.system(size: AppTypeScale.caption))
-        .help(working ? "Working now" : "Last used \((session?.observedAt ?? agent.lastUpdated)?.formatted(.relative(presentation: .named)) ?? "recently")")
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(working ? "Working" : "Idle")
     }
 }

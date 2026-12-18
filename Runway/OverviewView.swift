@@ -114,7 +114,7 @@ struct OverviewUsage {
 
     init(snapshots: [UsageProvider: CodexUsageSnapshot], measure: UsageMeasure,
          t3: T3Usage? = nil, t3Only: Bool = false, range: Range = .week,
-         calendar: Calendar = .current, now: Date = .now) {
+         agent: UsageProvider? = nil, calendar: Calendar = .current, now: Date = .now) {
         self.measure = measure
         self.range = range
         let end = calendar.startOfDay(for: now)
@@ -124,7 +124,7 @@ struct OverviewUsage {
         var period = Totals()
         var current = Totals()
         var incomplete = (range == .month ? t3?.incompleteHistory : t3?.incomplete) == true
-        for provider in UsageProvider.allCases {
+        for provider in UsageProvider.allCases where agent == nil || agent == provider {
             let snapshot = snapshots[provider] ?? .empty(for: provider)
             guard snapshot.provider == provider else { continue }
             let days = t3?.activity(for: provider, native: snapshot.activityDays, t3Only: t3Only)
@@ -179,6 +179,8 @@ struct OverviewView: View {
     @AppStorage("Runway.overviewRange") private var range = OverviewUsage.Range.week
     @Binding var scope: OverviewScope
     @Binding var t3Only: Bool
+    let sources: [UsageProvider]
+    @Binding var agent: UsageProvider?
     let showAgent: (UsageProvider) -> Void
     let refresh: () -> Void
 
@@ -200,8 +202,19 @@ struct OverviewView: View {
                 }
             }
             .padding(.horizontal, AppSpacing.md)
+            if sources.count > 1 {
+                Picker("Agent", selection: $agent) {
+                    Text("All").tag(UsageProvider?.none)
+                    ForEach(sources) { source in
+                        Text(source == .claude ? "Claude" : source.displayName).tag(Optional(source))
+                    }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                .padding(.horizontal, AppSpacing.md)
+                .help("Swipe horizontally with two fingers to change agents")
+            }
             if scope == .forecast {
-                ForecastView(snapshots: snapshots, t3: t3, refresh: refresh, t3Only: t3Only)
+                ForecastView(snapshots: snapshots, t3: t3, refresh: refresh, t3Only: t3Only, agent: agent)
             } else {
                 dashboard.id(t3Only)
             }
@@ -212,7 +225,7 @@ struct OverviewView: View {
     }
 
     @ViewBuilder private var dashboard: some View {
-        let usage = OverviewUsage(snapshots: snapshots, measure: measure, t3: t3, t3Only: t3Only, range: range)
+        let usage = OverviewUsage(snapshots: snapshots, measure: measure, t3: t3, t3Only: t3Only, range: range, agent: agent)
         VStack(spacing: 0) {
             chartOptions
             if usage.agents.isEmpty {

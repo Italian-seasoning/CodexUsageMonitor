@@ -361,9 +361,36 @@ struct SidebarGesture {
     }
 }
 
+/// A single trackpad contact can advance one page. Lock vertical intent
+/// early so sideways drift near the end of a scroll cannot switch agents.
+struct AgentSwipe {
+    private var distance = CGPoint.zero
+    private var active = false
+
+    mutating func begin() {
+        distance = .zero
+        active = true
+    }
+
+    mutating func advance(x: CGFloat, y: CGFloat) -> Int? {
+        guard active else { return nil }
+        distance.x += x
+        distance.y += abs(y)
+        let travel = abs(distance.x)
+        if distance.y >= 6 && travel < 1.5 * distance.y {
+            active = false
+        } else if travel >= 52 {
+            active = false
+            return distance.x < 0 ? 1 : -1
+        }
+        return nil
+    }
+}
+
 private struct SidebarSensor: NSViewRepresentable {
     let open: Bool
     let light: CursorLight?
+    let pageAgent: ((Int) -> Void)?
     let handle: (SidebarGesture.Action) -> Void
 
     func makeNSView(context: Context) -> Sensor { Sensor() }
@@ -376,6 +403,7 @@ private struct SidebarSensor: NSViewRepresentable {
     final class Sensor: NSView {
         var actions: SidebarSensor?
         private var gesture = SidebarGesture()
+        private var paging = AgentSwipe()
         private var tracking: NSTrackingArea?
         private var monitor: Any?
         private var exitTask: Task<Void, Never>?
@@ -442,13 +470,27 @@ private struct SidebarSensor: NSViewRepresentable {
                 return false
             }
             guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return false }
-            if event.phase.contains(.began) { gesture.beginSwipe(at: point, height: bounds.height, open: actions.open) }
+            if event.phase.contains(.began) {
+                paging = AgentSwipe()
+                gesture.beginSwipe(at: point, height: bounds.height, open: actions.open)
+                if actions.pageAgent != nil, !actions.open, !gesture.pulling,
+                   point.x > WorkspaceLayout.edge + 18, point.y > WorkspaceLayout.toolbar + WorkspaceLayout.inset,
+                   bounds.contains(point), event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty {
+                    paging.begin()
+                }
+            }
             if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+                paging = AgentSwipe()
                 guard let action = gesture.endSwipe() else { return false }
                 actions.handle(action)
                 return true
             }
             let outward = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaX : event.scrollingDeltaX
+            if let pageAgent = actions.pageAgent,
+               let step = paging.advance(x: -outward, y: event.scrollingDeltaY) {
+                pageAgent(step)
+                return true
+            }
             guard let action = gesture.swipe(outward: outward, vertical: event.scrollingDeltaY) else { return false }
             actions.handle(action)
             return action != .cancel
@@ -463,6 +505,7 @@ private struct SidebarSensor: NSViewRepresentable {
         func reset(open: Bool = false) {
             exitTask?.cancel()
             exitTask = nil
+            paging = AgentSwipe()
             gesture.reset(open: open)
         }
 
@@ -482,6 +525,7 @@ struct FloatingWorkspace<Content: View>: View {
     @AppStorage(CursorLight.preference) private var showsGlow = true
     @Binding var open: Bool
     let select: (AppSection) -> Void
+    let pageAgent: ((Int) -> Void)?
     @ViewBuilder var content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -527,7 +571,7 @@ struct FloatingWorkspace<Content: View>: View {
                     .position(x: rail.midX, y: rail.midY)
                     .allowsHitTesting(open)
                     .accessibilityHidden(!open)
-                SidebarSensor(open: open, light: glowEnabled ? light : nil, handle: handle)
+                SidebarSensor(open: open, light: glowEnabled ? light : nil, pageAgent: pageAgent, handle: handle)
                     .frame(width: size.width, height: size.height)
                     .accessibilityHidden(true)
             }

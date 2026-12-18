@@ -22,6 +22,7 @@ enum AppPresenceMode: String, Codable, CaseIterable, Identifiable, Sendable {
 }
 
 enum MenuBarDisplayMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case icon
     case percentage
     case meter
     case reset
