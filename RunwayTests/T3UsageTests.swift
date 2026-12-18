@@ -110,13 +110,13 @@ struct T3UsageTests {
             #expect(!report.contains(codexID, provider: .claude))
             let all = OverviewUsage(snapshots: sources, measure: .tokens, t3: report, calendar: calendar, now: now)
             let t3 = OverviewUsage(snapshots: sources, measure: .tokens, t3: report, t3Only: true, calendar: calendar, now: now)
-            #expect(all.weekValue == 200)
-            #expect(t3.weekValue == 170)
+            #expect(all.periodValue == 200)
+            #expect(t3.periodValue == 170)
             #expect(t3.todayValue == 135)
-            #expect(t3.weekUsage.requests == 8)
-            #expect(t3.weekUsage.sessions == 4)
+            #expect(t3.periodUsage.requests == 8)
+            #expect(t3.periodUsage.sessions == 4)
             let cost = OverviewUsage(snapshots: sources, measure: .apiEquivalentCost, t3: report, t3Only: true, calendar: calendar, now: now)
-            #expect(cost.weekValue == 5)
+            #expect(cost.periodValue == 5)
         }
     }
 
@@ -138,8 +138,8 @@ struct T3UsageTests {
             for measure in [UsageMeasure.tokens, .requests, .apiEquivalentCost, .sessions] {
                 let all = OverviewUsage(snapshots: [:], measure: measure, t3: report, calendar: calendar, now: now)
                 let filtered = OverviewUsage(snapshots: [:], measure: measure, t3: report, t3Only: true, calendar: calendar, now: now)
-                #expect(all.weekValue == filtered.weekValue)
-                #expect(all.weekValue == day.reportedValue(for: measure))
+                #expect(all.periodValue == filtered.periodValue)
+                #expect(all.periodValue == day.reportedValue(for: measure))
             }
         }
     }
@@ -152,7 +152,7 @@ struct T3UsageTests {
             let report = reader.read(snapshots: [.codex: old], allowed: [.codex], calendar: calendar, now: now)
             #expect(report.supplements[.codex]?.isEmpty == true)
             let all = OverviewUsage(snapshots: [.codex: old], measure: .tokens, t3: report, calendar: calendar, now: now)
-            #expect(all.weekValue == 900)
+            #expect(all.periodValue == 900)
             let repeated = snapshot([row(codexID, 20, ago: 60), row(codexID, 25)])
             let matched = reader.read(snapshots: [.codex: repeated], allowed: [.codex], calendar: calendar, now: now)
             #expect(matched.days[.codex]?.first?.usage.total == 25)
@@ -186,7 +186,7 @@ extension T3UsageTests {
             #expect(!report.supplementedThisWeek)
             #expect(!report.incomplete)
             let today = OverviewUsage(snapshots: [:], measure: .tokens, t3: report, t3Only: true, calendar: calendar, now: now)
-            #expect(today.weekValue == nil)
+            #expect(today.periodValue == nil)
             for t3Only in [false, true] {
                 let days = report.activity(for: .claude, native: [], t3Only: t3Only)
                 let projection = try #require(WeeklyTokenForecast(days: days, now: now, calendar: calendar))
@@ -204,7 +204,7 @@ extension T3UsageTests {
             let report = reader.read(snapshots: [.codex: native], allowed: [.codex], calendar: calendar, now: now)
             for measure in [UsageMeasure.apiEquivalentCost, .requests] {
                 let usage = OverviewUsage(snapshots: [.codex: native], measure: measure, t3: report, calendar: calendar, now: now)
-                #expect(usage.weekValue == nil)
+                #expect(usage.periodValue == nil)
                 #expect(usage.todayValue == nil)
             }
         }

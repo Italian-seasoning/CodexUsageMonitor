@@ -2,6 +2,15 @@ import AppKit
 import Charts
 import SwiftUI
 
+struct AgentReading: Identifiable {
+    let provider: UsageProvider
+    let point: AnalysisChartPoint
+    let value: Double
+    let run: Int
+    var series: String { "\(provider.rawValue)-\(run)" }
+    var id: String { "\(series)-\(point.date.timeIntervalSinceReferenceDate)" }
+}
+
 struct AgentSegment: Identifiable, Equatable {
     let provider: UsageProvider
     let lower: Double
@@ -233,6 +242,7 @@ struct UsageChart: View {
     let scale: UsagePlotScale
     var title: String
     var truncated = false
+    var comparison: [AgentReading]? = nil
     var onInspect: ((Date?) -> Void)? = nil
     @State private var inspection = PlotInspection()
     @Environment(\.colorSchemeContrast) private var contrast
@@ -244,7 +254,7 @@ struct UsageChart: View {
     }
 
     private var line: Bool {
-        if scale == .session(.total) { return true }
+        if comparison != nil || scale == .session(.total) { return true }
         return points.count > 40 && points.allSatisfy(\.reported)
     }
 
@@ -274,8 +284,13 @@ struct UsageChart: View {
         let accent = AppPalette.chartAccent
         VStack(alignment: .leading, spacing: AppSpacing.xs) {
             Chart {
+                if let comparison {
+                    ForEach(comparison) { reading in
+                        agentMarks(reading, selected: highlight?.date == reading.point.date)
+                    }
+                }
                 ForEach(points) { point in
-                    if point.reported {
+                    if comparison == nil && point.reported {
                         if isLine {
                             lineMarks(point, accent: accent)
                         } else if let interval = point.barInterval(whenDense: points.count > 7) {
@@ -293,7 +308,7 @@ struct UsageChart: View {
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                         .accessibilityHidden(true)
                 }
-                if isLine, let point = highlight ?? points.last {
+                if isLine, comparison == nil, let point = highlight ?? points.last {
                     PointMark(x: .value("Time", point.center), y: .value(measure.title, point.value))
                         .foregroundStyle(accent)
                         .symbolSize(42)
@@ -308,7 +323,7 @@ struct UsageChart: View {
                 GeometryReader { geometry in
                     if let frame = proxy.plotFrame.map({ geometry[$0] }) {
                         timeLabels(proxy: proxy, plot: frame)
-                        if differentiate {
+                        if differentiate && !isLine {
                             textures(proxy: proxy, plot: frame)
                         }
                         PlotInput(proxy: proxy, frame: frame, points: points, inspection: $inspection)
@@ -365,9 +380,36 @@ struct UsageChart: View {
                 if let peak = reported.max(by: { $0.value < $1.value }) {
                     let date = scale == .yearly || scale == .monthly ? scale.label(peak)
                         : peak.date.formatted(.dateTime.month(.abbreviated).day())
-                    Text("Peak  \(measure.format(peak.value)) · \(date)")
+                    let peakLabel = comparison == nil ? "Peak" : "Combined peak"
+                    Text("\(peakLabel)  \(measure.format(peak.value)) · \(date)")
                 }
             }
+        }
+    }
+
+    @ChartContentBuilder
+    private func agentMarks(_ reading: AgentReading, selected: Bool) -> some ChartContent {
+        let color = reading.provider.chartColor
+        let date = reading.point.center
+        let dash: [CGFloat] = !differentiate || reading.provider == .codex ? []
+            : reading.provider == .claude ? [6, 3] : [2, 3]
+        AreaMark(x: .value("Day", date), y: .value(measure.title, reading.value),
+                 series: .value("Agent", reading.series), stacking: .unstacked)
+            .interpolationMethod(.monotone)
+            .foregroundStyle(LinearGradient(colors: [color.opacity(0.22), color.opacity(0.04)],
+                                            startPoint: .top, endPoint: .bottom))
+            .accessibilityHidden(true)
+        LineMark(x: .value("Day", date), y: .value(measure.title, reading.value),
+                 series: .value("Agent", reading.series))
+            .interpolationMethod(.monotone)
+            .foregroundStyle(color)
+            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: dash))
+            .accessibilityLabel("\(reading.provider.displayName), \(scale.label(reading.point))")
+            .accessibilityValue(measure.format(reading.value, exact: true))
+        if selected || reading.value > 0 {
+            PointMark(x: .value("Day", date), y: .value(measure.title, reading.value))
+                .foregroundStyle(color).symbolSize(selected ? 40 : 9)
+                .accessibilityHidden(true)
         }
     }
 

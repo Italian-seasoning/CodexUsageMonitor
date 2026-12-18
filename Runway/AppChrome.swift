@@ -70,7 +70,20 @@ enum AppSection: String, CaseIterable, Identifiable {
     }
 }
 
+enum TrendPeriod: Hashable {
+    case preset(UsagePeriod)
+    case custom
+}
+
 struct AnalysisSelection: Equatable {
+    var selectedPeriod: TrendPeriod {
+        get { usesCustomDates ? .custom : .preset(period) }
+        set {
+            usesCustomDates = newValue == .custom
+            if case .preset(let preset) = newValue { period = preset }
+        }
+    }
+
     var period: UsagePeriod = .today
     var measure: UsageMeasure = .tokens
     var usesCustomDates = false
@@ -203,6 +216,7 @@ extension AppTheme {
         case .graphite: .darkGlass
         case .rain: .rain
         case .autumn: .autumn
+        case .christmas: .christmas
         case .runway: .runway
         }
     }
@@ -232,7 +246,7 @@ extension AppTheme {
         switch self {
         case .classicRed, .graphite: Color(white: 0.18).opacity(0.34)
         case .runway: Color.white.opacity(0.36)
-        case .crimson, .rain, .autumn: accent.opacity(0.055)
+        case .crimson, .rain, .autumn, .christmas: accent.opacity(0.055)
         }
     }
 
@@ -241,7 +255,7 @@ extension AppTheme {
         case .crimson: accent.opacity(0.2)
         case .classicRed: Color.white.opacity(0.1)
         case .graphite: accent.opacity(0.16)
-        case .rain, .autumn: Color.white.opacity(0.15)
+        case .rain, .autumn, .christmas: Color.white.opacity(0.15)
         case .runway: Color(red: 0.45, green: 0.31, blue: 0.21).opacity(0.16)
         }
     }
@@ -256,6 +270,7 @@ extension AppTheme {
         case .classicRed: Color(red: 1, green: 0.36, blue: 0.28)
         case .graphite: Color(red: 0.53, green: 0.46, blue: 0.65)
         case .rain: Color(red: 0.36, green: 0.52, blue: 0.32)
+        case .christmas: WidgetTheme.holly
         case .autumn: Color(red: 0.63, green: 0.30, blue: 0.15)
         case .runway: Color(red: 0.78, green: 0.405, blue: 0.175)
         }

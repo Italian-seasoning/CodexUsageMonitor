@@ -499,6 +499,60 @@ struct WidgetConfigurationTests {
         }
     }
 
+    @Test("A gap in five-hour history never plots weekly allowance or a synthetic zero")
+    func allowanceChartKeepsOneWindow() {
+        let now = Date()
+        var snapshot = widgetFixture(now: now)
+        snapshot.rateLimits?.history = [
+            .init(date: now.addingTimeInterval(-7200), fiveHourUsedPercent: 10, weeklyUsedPercent: 55),
+            .init(date: now.addingTimeInterval(-3600), fiveHourUsedPercent: nil, weeklyUsedPercent: 58),
+            .init(date: now, fiveHourUsedPercent: 25, weeklyUsedPercent: 60)
+        ]
+        let config = WidgetDisplayConfiguration(family: .limits, style: .nativeGlass, theme: .christmas,
+                                                period: .sevenDays, dashboardArrangement: .balanced)
+        func values() -> [Double]? {
+            WidgetFamilySemanticBuilder.content(snapshot: snapshot, configuration: config, now: now).chart?.points.map(\.value)
+        }
+        #expect(values() == [90, 75])
+        snapshot.rateLimits?.fiveHour?.resetsAt = now
+        #expect(values() == [45, 42, 40])
+    }
+
+    @MainActor
+    @Test("Widget content keeps a clear edge at compact desktop sizes")
+    func compactWidgetInsets() throws {
+        let now = Date()
+        var snapshot = widgetFixture(now: now)
+        snapshot.currentModel = "claude-sonnet-5-5"
+        for family in CodexWidgetFamily.allCases {
+            for size in CodexUsageCardSize.allCases {
+                let width = size == .small ? 155 : 329
+                let height = size == .large ? 329 : 155
+                let renderer = ImageRenderer(content: CodexWidgetFamilyView(
+                    snapshot: snapshot,
+                    configuration: WidgetDisplayConfiguration(family: family, style: .nativeGlass,
+                        theme: .christmas, period: .sevenDays, dashboardArrangement: .activityFirst),
+                    size: size, monochrome: false, now: now)
+                    .frame(width: CGFloat(width), height: CGFloat(height)).padding(8))
+                renderer.scale = 1
+                let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+                // Render beyond the widget frame so a clipped edge cannot pass as a fit.
+                let bounds = CGRect(x: 13, y: 13, width: width - 10, height: height - 10)
+                var overflow = false
+                for y in 0..<image.pixelsHigh {
+                    for x in 0..<image.pixelsWide where !bounds.contains(CGPoint(x: x, y: y)) {
+                        if (image.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 {
+                            overflow = true
+                            break
+                        }
+                    }
+                    if overflow { break }
+                }
+                #expect(!overflow, "\(family.rawValue) \(String(describing: size)) content crossed the inset")
+            }
+        }
+    }
+
     @Test("Account token widgets identify their local secondary statistics")
     func accountTokensKeepLocalStatisticsLabeled() {
         let now = Date()

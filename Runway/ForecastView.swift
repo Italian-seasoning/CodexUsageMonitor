@@ -64,7 +64,7 @@ struct ForecastView: View {
     let snapshots: [UsageProvider: CodexUsageSnapshot]
     let t3: T3Usage
     let refresh: () -> Void
-    @Binding var t3Only: Bool
+    let t3Only: Bool
 
     private var agents: [UsageProvider] {
         UsageProvider.allCases.filter { provider in
@@ -195,14 +195,6 @@ struct ForecastView: View {
                 Text(Self.interval(now)).font(.system(size: AppTypeScale.label)).foregroundStyle(AppPalette.muted)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 4)
-                if t3.status == .connected {
-                    Picker("Token forecast source", selection: $t3Only) {
-                        Text("All activity").tag(false)
-                        Text("T3 Code").tag(true)
-                    }
-                    .labelsHidden().pickerStyle(.menu).frame(width: 102)
-                    .help("Filters token estimates. Allowances apply across all apps.")
-                }
             }
             if sources.isEmpty { note("No T3 Code sessions in the past four weeks.") }
             if !forecasts.isEmpty {

@@ -165,6 +165,7 @@ enum DashboardArrangement: String, Codable, CaseIterable, Identifiable, Sendable
 enum WidgetPresetMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case rain
     case autumn
+    case christmas
     case summer
     case classicRed
     case darkGlass
@@ -183,6 +184,7 @@ enum WidgetPresetMode: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .rain: (.nativeGlass, .rain)
         case .autumn: (.nativeGlass, .autumn)
+        case .christmas: (.nativeGlass, .christmas)
         case .summer: (.precisionInstrument, .crimson)
         case .classicRed: (.precisionInstrument, .classicRed)
         case .darkGlass: (.nativeGlass, .darkGlass)

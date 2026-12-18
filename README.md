@@ -26,7 +26,7 @@ Original project: [Italian-seasoning/CodexUsageMonitor](https://github.com/Itali
 brew install --cask italian-seasoning/tap/runway
 ```
 
-Current preview: **4.2.0**. [Download the DMG](https://github.com/Italian-seasoning/CodexUsageMonitor/releases/download/v4.2.0/Runway-macOS.dmg).
+Current preview: **4.2.1**. [Download the DMG](https://github.com/Italian-seasoning/CodexUsageMonitor/releases/download/v4.2.1/Runway-macOS.dmg).
 
 Requires macOS 14 or newer on Apple silicon or Intel.
 
@@ -60,8 +60,8 @@ not replace a software license or third-party license notices.
 
 ## v4 source preview
 
-- Overview opens with today and the last seven calendar days across Codex, Claude Code and OpenCode. It counts each agent’s local history once. Codex account totals stay in Trends.
-- **Overview → T3 Code** shows sessions linked to T3 on this Mac. Open **Forecast** from there to keep the T3 filter on the token estimate. Change the filter beside **Next 7 days** at any time.
+- Overview compares today with the last 7 or 30 calendar days across Codex, Claude Code and OpenCode. It counts each agent’s local history once. Codex account totals stay in Trends.
+- **Overview** has a shared source menu when T3 Code is connected. Choose **All activity** or **T3 Code** for usage and token forecasts. Allowance readings always cover all activity.
 - **Overview → Forecast** estimates tokens per agent using the median of the previous three or four complete seven-day periods, excluding today. Each allowance applies across all clients of that account. A projected run-out time assumes the recent pace continues until reset.
 - An allowance forecast needs at least three readings spanning ten minutes within the same reset window. Runway uses up to 30 minutes of recent activity and starts over after a gap longer than ten minutes. A reading expires after five minutes. Flat readings can still show how many percentage points per day or hour would last until reset.
 - Move the pointer outward through the left edge or swipe left there to pull out the floating sidebar. Pause over an icon to switch pages, or click it to switch immediately. Use ⌥⌘N to toggle the sidebar, ⌘0 for Overview and ⌘1 through ⌘6 for the other pages.
@@ -118,7 +118,7 @@ leaves your agent configuration alone.
 **Read T3 Code usage** in Settings controls a read-only connection to
 `~/.t3/userdata/statev2.sqlite`. Runway matches T3 sessions to enabled agents
 using provider IDs. When a native session is missing, it can use complete
-main-agent token counts from T3 for the last four weeks and today. These count
+main-agent token counts from T3 for the last 30 days. These count
 toward combined usage only where the agent’s totals can be reconciled with its
 session records. T3 attribution stays in memory. Runway skips T3’s overlapping
 usage cache and never reads conversation text from its database.
@@ -147,7 +147,11 @@ Release packaging and GitHub publishing are documented in
 
 ## Version
 
-Latest published Mac preview: **4.2.0**. Windows and Linux clients: **4.0.1**.
+Latest published Mac preview: **4.2.1**. Windows and Linux clients: **4.0.1**.
+
+4.2.1 adds an optional Christmas theme for the workspace and widgets, clearer charts,
+a shared source filter for Usage and Forecast, and a fix for leaving custom dates in Trends.
+Switch between lines and stacked bars for the last 7 or 30 days in Overview.
 
 4.2.0 adds a redesigned workspace, allowance forecasts, T3 Code attribution,
 updated desktop widgets and menu bar refresh feedback. API estimates now include

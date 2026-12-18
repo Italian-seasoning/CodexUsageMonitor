@@ -112,7 +112,11 @@ enum WidgetFamilySemanticBuilder {
         let preferred = fiveHour ?? weekly
         let remaining = preferred?.remainingPercent ?? 0
         let label = fiveHour != nil ? "5-hour remaining" : "Weekly remaining"
-        let history = snapshot.rateLimits?.history ?? []
+        // Do not splice weekly readings into gaps in the five-hour series.
+        let history = (snapshot.rateLimits?.history ?? []).compactMap { point -> WidgetChartPoint? in
+            guard let used = fiveHour != nil ? point.fiveHourUsedPercent : point.weeklyUsedPercent else { return nil }
+            return WidgetChartPoint(date: point.date, value: 100 - used)
+        }
         return WidgetSemanticContent(
             eyebrow: "Limits",
             heroValue: preferred.map { "\(Int($0.remainingPercent.rounded()))%" } ?? "—",
@@ -123,9 +127,7 @@ enum WidgetFamilySemanticBuilder {
                 .init(label: "Reset", value: [fiveHour, weekly].compactMap { $0 }.min { $0.resetsAt < $1.resetsAt }?.resetsAt.formatted(date: .abbreviated, time: .shortened) ?? "—")
             ],
             chart: WidgetChartContent(
-                points: history.suffix(14).map {
-                    WidgetChartPoint(date: $0.date, value: 100 - ((snapshot.rateLimits?.showsFiveHour == true ? $0.fiveHourUsedPercent : nil) ?? $0.weeklyUsedPercent ?? 100))
-                },
+                points: Array(history.suffix(14)),
                 accessibilitySummary: "Remaining allowance history, latest \(Int(remaining.rounded())) percent"
             ),
             freshness: preferred.map { now.timeIntervalSince($0.observedAt) > 180 } == true
@@ -226,7 +228,7 @@ enum WidgetFamilySemanticBuilder {
             secondaryValues: values,
             chart: tokenChart,
             freshness: (snapshot.sourceReadPending == true || accountPending) && baseFreshness == .fresh ? .partial : baseFreshness,
-            fraction: weeklyRemaining.map { $0 / 100 }
+            fraction: configuration.dashboardArrangement == .limitsFirst ? nil : weeklyRemaining.map { $0 / 100 }
         )
     }
 
@@ -332,8 +334,8 @@ private struct WidgetFamilyHeader: View {
                 .minimumScaleFactor(0.75)
             Spacer(minLength: 2)
             if !compact, let date = content.observedAt {
-                Text(date.formatted(date: .abbreviated, time: .shortened))
-                    .font(.system(size: 10)).monospacedDigit()
+                Text(date.formatted(date: .numeric, time: .shortened))
+                    .font(.system(size: 10)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(palette.secondary)
                     .accessibilityLabel("Snapshot \(date.formatted())")
             }
@@ -346,18 +348,18 @@ private struct MetricFamilyLayout: View {
     var content: WidgetSemanticContent
     var size: CodexUsageCardSize
     var palette: WidgetStylePalette
-    var usesDots = false
+    var chartTitle: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: size == .large ? 14 : 6) {
+        VStack(alignment: .leading, spacing: size == .large ? 14 : 5) {
             WidgetFamilyHeader(content: content, palette: palette, compact: size == .small)
             if size == .medium {
-                HStack(alignment: .bottom, spacing: 14) {
+                HStack(alignment: .center, spacing: 12) {
                     WidgetHero(content: content, palette: palette, compact: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if let chart = content.chart {
-                        trend(chart)
-                            .frame(width: 108, height: 46)
+                    if let chart = content.chart, chart.points.count > 1 {
+                        WidgetMiniBars(chart: chart, palette: palette)
+                            .frame(width: 112, height: 40)
                     }
                 }
                 Spacer(minLength: 4)
@@ -365,15 +367,13 @@ private struct MetricFamilyLayout: View {
             } else {
                 WidgetHero(content: content, palette: palette, compact: size == .small)
                 if size == .large, let chart = content.chart {
-                    trend(chart)
-                        .frame(maxHeight: .infinity)
-                        .frame(minHeight: 72)
+                    WidgetTrend(chart: chart, palette: palette, title: chartTitle)
+                } else if size == .small, let chart = content.chart, chart.points.count > 1 {
+                    WidgetMiniBars(chart: chart, palette: palette).frame(maxHeight: 32)
+                } else {
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 4)
                 if size == .small {
-                    if let chart = content.chart, !chart.points.isEmpty {
-                        trend(chart).frame(height: 22)
-                    }
                     if let item = content.secondaryValues.first {
                         WidgetInlineValue(item: item, palette: palette)
                     }
@@ -382,11 +382,6 @@ private struct MetricFamilyLayout: View {
                 }
             }
         }
-    }
-
-    @ViewBuilder private func trend(_ chart: WidgetChartContent) -> some View {
-        if usesDots { WidgetDotPlot(chart: chart, palette: palette) }
-        else { WidgetMiniBars(chart: chart, palette: palette) }
     }
 }
 
@@ -398,7 +393,7 @@ private struct LimitsFamilyView: View {
     var now: Date
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: size == .large ? 14 : 6) {
             WidgetFamilyHeader(content: content, palette: palette, compact: size == .small)
             if size == .small {
                 if snapshot.rateLimits?.showsFiveHour == true {
@@ -416,10 +411,10 @@ private struct LimitsFamilyView: View {
                 }
             }
             if size == .large, let chart = content.chart {
-                Text("Remaining allowance history").font(.system(size: 11)).foregroundStyle(palette.secondary)
-                WidgetSparkline(chart: chart, palette: palette, fixedDomain: 0...100).frame(maxHeight: .infinity)
+                WidgetTrend(chart: chart, palette: palette, title: content.heroLabel, line: true, domain: 0...100)
+            } else {
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
             if size == .small, let reset = content.secondaryValues.first(where: { $0.label == "Reset" }) {
                 Text(reset.value == "—" ? "Awaiting current data" : "Resets \(reset.value)")
                     .font(.system(size: 10))
@@ -437,14 +432,14 @@ private struct UsagePulseFamilyView: View {
     var content: WidgetSemanticContent
     var size: CodexUsageCardSize
     var palette: WidgetStylePalette
-    var body: some View { MetricFamilyLayout(content: content, size: size, palette: palette) }
+    var body: some View { MetricFamilyLayout(content: content, size: size, palette: palette, chartTitle: "Daily tokens") }
 }
 
 private struct CostLensFamilyView: View {
     var content: WidgetSemanticContent
     var size: CodexUsageCardSize
     var palette: WidgetStylePalette
-    var body: some View { MetricFamilyLayout(content: content, size: size, palette: palette) }
+    var body: some View { MetricFamilyLayout(content: content, size: size, palette: palette, chartTitle: "Daily API estimate") }
 }
 
 private struct ModelMixFamilyView: View {
@@ -452,7 +447,7 @@ private struct ModelMixFamilyView: View {
     var size: CodexUsageCardSize
     var palette: WidgetStylePalette
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: size == .large ? 12 : 5) {
             WidgetFamilyHeader(content: content, palette: palette, compact: size == .small)
             HStack(spacing: 12) {
                 WidgetHero(content: content, palette: palette, compact: size != .large)
@@ -462,13 +457,13 @@ private struct ModelMixFamilyView: View {
                         .frame(width: size == .large ? 72 : 56, height: size == .large ? 72 : 56)
                 }
             }
-            if size == .small, let chart = content.chart {
-                WidgetMiniBars(chart: chart, palette: palette).frame(height: 22)
+            if size == .small, let chart = content.chart, chart.points.count > 1 {
+                WidgetMiniBars(chart: chart, palette: palette).frame(maxHeight: 30)
             } else if size == .large, let chart = content.chart {
-                Text("Daily tokens").font(.system(size: 11)).foregroundStyle(palette.secondary)
-                WidgetMiniBars(chart: chart, palette: palette).frame(maxHeight: .infinity)
+                WidgetTrend(chart: chart, palette: palette, title: "Daily tokens · All models")
+            } else {
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 4)
             if size == .small, let item = content.secondaryValues.first {
                 WidgetInlineValue(item: item, palette: palette)
             } else {
@@ -482,7 +477,7 @@ private struct HeadroomImpactFamilyView: View {
     var content: WidgetSemanticContent
     var size: CodexUsageCardSize
     var palette: WidgetStylePalette
-    var body: some View { MetricFamilyLayout(content: content, size: size, palette: palette, usesDots: true) }
+    var body: some View { MetricFamilyLayout(content: content, size: size, palette: palette, chartTitle: "Daily tokens saved") }
 }
 
 private struct SessionLiveFamilyView: View {
@@ -490,7 +485,7 @@ private struct SessionLiveFamilyView: View {
     var size: CodexUsageCardSize
     var palette: WidgetStylePalette
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: size == .large ? 12 : 5) {
             WidgetFamilyHeader(content: content, palette: palette, compact: size == .small)
             HStack(alignment: .bottom, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -499,15 +494,18 @@ private struct SessionLiveFamilyView: View {
                         .lineLimit(1).minimumScaleFactor(0.7)
                     WidgetHero(content: content, palette: palette, compact: size != .large)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                if size == .medium, let chart = content.chart, !chart.points.isEmpty {
+                if size == .medium, let chart = content.chart, chart.points.count > 1 {
                     WidgetSparkline(chart: chart, palette: palette).frame(width: 108, height: 55)
                 }
             }
-            if size != .medium, let chart = content.chart, !chart.points.isEmpty {
-                WidgetSparkline(chart: chart, palette: palette)
-                    .frame(maxHeight: size == .small ? 22 : .infinity)
+            if size == .large {
+                let history = content.chart ?? WidgetChartContent(points: [], accessibilitySummary: "Session history")
+                WidgetTrend(chart: history, palette: palette, title: "Session tokens", line: true)
+            } else if size == .small, let chart = content.chart, chart.points.count > 1 {
+                WidgetSparkline(chart: chart, palette: palette).frame(maxHeight: 30)
+            } else {
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
             if size != .small {
                 WidgetValueGrid(values: Array(content.secondaryValues.dropFirst()), palette: palette, columns: 2)
             }
@@ -526,18 +524,17 @@ private struct DashboardFamilyView: View {
                 WidgetHero(content: content, palette: palette, compact: size != .large)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if size != .small, let fraction = content.fraction {
-                    WidgetGaugeRing(progress: fraction, palette: palette, caption: "week left")
-                        .frame(width: size == .large ? 76 : 56, height: size == .large ? 76 : 56)
+                    WidgetGaugeRing(progress: fraction, palette: palette, caption: "weekly")
+                        .frame(width: size == .large ? 76 : 58, height: size == .large ? 76 : 58)
                 }
             }
-            if size != .medium, let chart = content.chart, !chart.points.isEmpty {
-                if size == .large {
-                    Text(chart.accessibilitySummary).font(.caption).foregroundStyle(palette.secondary)
-                }
-                WidgetSparkline(chart: chart, palette: palette)
-                    .frame(maxHeight: size == .small ? 26 : .infinity)
+            if size == .large, let chart = content.chart {
+                WidgetTrend(chart: chart, palette: palette, title: "Daily tokens", line: true)
+            } else if size == .small, let chart = content.chart, chart.points.count > 1 {
+                WidgetSparkline(chart: chart, palette: palette).frame(maxHeight: 32)
+            } else {
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
             if size == .small {
                 if let first = content.secondaryValues.first {
                     WidgetInlineValue(item: first.label == "Local top model"

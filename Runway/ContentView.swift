@@ -21,7 +21,8 @@ struct ContentView: View {
     @AppStorage("Runway.provider") private var provider = UsageProvider.codex
     @State private var snapshots: [UsageProvider: CodexUsageSnapshot] = [:]
     @State private var section = AppSection.overview
-    @State private var overviewScope = OverviewScope.all
+    @State private var overviewScope = OverviewScope.usage
+    @State private var t3Only = false
     @State private var t3 = T3Usage(status: .missing)
     @State private var t3Monitor: SourceChangeMonitor?
     @State private var t3Generation = 0
@@ -88,7 +89,7 @@ struct ContentView: View {
             } else {
                 t3Monitor = nil
                 t3 = T3Usage(status: .disabled)
-                if overviewScope == .t3 { overviewScope = .all }
+                t3Only = false
             }
             if previous != enabled { reload() }
         }
@@ -110,7 +111,8 @@ struct ContentView: View {
             if (notice.object as? NSWindow)?.identifier?.rawValue == "Runway.MainWindow" {
                 railOpen = false
                 section = .overview
-                overviewScope = .all
+                overviewScope = .usage
+                t3Only = false
             }
         }
         .alert("Refresh failed", isPresented: $showsRefreshFailure) {
@@ -123,7 +125,7 @@ struct ContentView: View {
     @ViewBuilder private var page: some View {
         switch section {
         case .overview:
-            OverviewView(snapshots: snapshots, measure: overviewMeasure, t3: t3, scope: $overviewScope,
+            OverviewView(snapshots: snapshots, measure: overviewMeasure, t3: t3, scope: $overviewScope, t3Only: $t3Only,
                          showAgent: showAgent, refresh: refresh)
         case .analysis:
             ActivityView(snapshot: snapshot, health: health, selectedSessionID: $selectedSessionID, refresh: refresh)
@@ -156,6 +158,10 @@ struct ContentView: View {
             .accessibilityLabel(railOpen ? "Hide navigation" : "Show navigation")
             .accessibilityIdentifier("navigation.toggle")
             .help("Toggle navigation · ⌥⌘N")
+            if theme == .christmas {
+                Image(systemName: "tree.fill").foregroundStyle(WidgetTheme.holly)
+                    .accessibilityHidden(true)
+            }
             Text(section.title)
                 .font(.system(size: compact ? 14 : 15, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
@@ -266,7 +272,7 @@ struct ContentView: View {
 
     private func showAgent(_ source: UsageProvider) {
         changeProvider(source)
-        selectedSessionID = overviewScope == .t3 ? snapshots[source]?.sessionActivity.first {
+        selectedSessionID = t3Only ? snapshots[source]?.sessionActivity.first {
             t3.contains($0.id, provider: source)
         }?.id : nil
         select(.analysis)

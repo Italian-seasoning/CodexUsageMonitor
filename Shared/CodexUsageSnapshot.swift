@@ -989,6 +989,7 @@ enum WidgetTheme: String, Codable, CaseIterable, Identifiable, Sendable {
     case monochrome
     case rain
     case autumn
+    case christmas
 
     var id: String { rawValue }
 
@@ -1002,6 +1003,7 @@ enum WidgetTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .monochrome: "System mono"
         case .rain: "Moss"
         case .autumn: "Ember"
+        case .christmas: "Christmas"
         }
     }
 }

@@ -8,6 +8,7 @@ enum AppTheme: String, Codable, CaseIterable, Identifiable, Sendable {
     case graphite
     case rain
     case autumn
+    case christmas
 
     var id: String { rawValue }
 }

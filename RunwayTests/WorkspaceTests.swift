@@ -139,6 +139,37 @@ struct NavigationTests {
 
 @Suite("Usage dashboard")
 struct DashboardTests {
+    @Test("Every Trends preset exits Custom without resetting the date fields")
+    func customDateExit() {
+        var selection = AnalysisSelection()
+        let start = selection.startDate
+        for period in UsagePeriod.allCases {
+            selection.selectedPeriod = .custom
+            #expect(selection.usesCustomDates)
+            selection.selectedPeriod = .preset(period)
+            #expect(!selection.usesCustomDates)
+            #expect(selection.period == period)
+            #expect(selection.startDate == start)
+        }
+    }
+
+    @Test("Comparison lines are unstacked and exclude missing prices")
+    func dailyAgentLines() {
+        let today = Calendar.current.startOfDay(for: .now)
+        var codex = CodexUsageSnapshot.empty
+        var claude = CodexUsageSnapshot.empty(for: .claude)
+        let tokens = TokenUsage(input: 10, cachedInput: 0, output: 0, reasoningOutput: 0, total: 10)
+        let day = DailyUsage(date: today, usage: tokens, sessions: 1, estimatedCostMicros: 2_000_000)
+        codex.activityDays = [day]
+        claude.activityDays = [day, DailyUsage(date: today.addingTimeInterval(-3600), usage: tokens, sessions: 1)]
+        let usage = OverviewUsage(snapshots: [.codex: codex, .claude: claude], measure: .apiEquivalentCost, range: .month)
+        #expect(usage.points.count == 30)
+        #expect(usage.todayValue == 4)
+        #expect(usage.lineSamples.filter { $0.point.date == today }.map(\.value) == [2, 2])
+        #expect(usage.lineSamples.count == 59)
+        #expect(usage.lineSamples.last?.run == 1)
+    }
+
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Vancouver")!
@@ -179,9 +210,9 @@ struct DashboardTests {
                                      measure: .tokens, calendar: calendar, now: now)
         #expect(overview.agents.map(\.provider) == [.codex, .claude, .opencode])
         #expect(overview.todayValue == 75)
-        #expect(overview.weekValue == 122)
+        #expect(overview.periodValue == 122)
         #expect(overview.todayUsage.requests == 3)
-        #expect(overview.weekUsage.sessions == 6)
+        #expect(overview.periodUsage.sessions == 6)
         #expect(overview.points.map(\.date) == (-6...0).map(date))
         #expect(overview.points.map(\.value) == [12, 0, 15, 0, 20, 0, 75])
         #expect(overview.points.last?.segments.map(\.lower) == [0, 60, 65])
@@ -202,13 +233,13 @@ struct DashboardTests {
         func value(_ measure: UsageMeasure) -> OverviewUsage {
             OverviewUsage(snapshots: [.codex: local, .claude: local], measure: measure, calendar: calendar, now: now)
         }
-        #expect(value(.sessions).weekValue == 5)
+        #expect(value(.sessions).periodValue == 5)
         #expect(value(.requests).todayValue == 10)
-        #expect(value(.requests).weekValue == 25)
+        #expect(value(.requests).periodValue == 25)
         #expect(value(.apiEquivalentCost).todayValue == 0.0875)
-        #expect(value(.apiEquivalentCost).weekValue == 0.3375)
+        #expect(value(.apiEquivalentCost).periodValue == 0.3375)
         #expect(value(.tokens).agents.count == 1)
-        #expect(value(.tokens).agents.first?.total == value(.tokens).weekValue)
+        #expect(value(.tokens).agents.first?.total == value(.tokens).periodValue)
     }
 
     @Test("Unpriced days and missing request counts remain unknown, not free or zero")
@@ -217,7 +248,7 @@ struct DashboardTests {
         local.activityDays = [day(-1, 0, sessions: 0, requests: 0, cost: 0), day(0, 10, requests: nil)]
         for measure in [UsageMeasure.apiEquivalentCost, .requests] {
             let overview = OverviewUsage(snapshots: [.codex: local], measure: measure, calendar: calendar, now: now)
-            #expect(overview.weekValue == nil)
+            #expect(overview.periodValue == nil)
             #expect(overview.todayValue == nil)
             #expect(overview.points.last?.reported == false)
             #expect(overview.agents.first?.total == nil)
@@ -244,7 +275,7 @@ struct DashboardTests {
             #expect(trend.points.count == 7)
             #expect(trend.points[3].reported == false)
             #expect(trend.points[4].reported)
-            #expect(trend.total == overview.weekValue)
+            #expect(trend.total == overview.periodValue)
             #expect(trend.requestLabel == "3+")
             #expect(trend.comparison == nil)
             var previous = data

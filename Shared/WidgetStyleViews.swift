@@ -5,9 +5,12 @@ import SwiftUI
 extension WidgetTheme {
     var usesLightSurface: Bool { self == .runway || self == .frostedWhite }
 
+    static let holly = Color(red: 1, green: 0.42, blue: 0.44)
+
     var surface: Color {
         switch self {
         case .runway: Color(red: 0.985, green: 0.965, blue: 0.925)
+        case .christmas: Color(red: 0.025, green: 0.135, blue: 0.10)
         case .rain: Color(red: 0.095, green: 0.11, blue: 0.09)
         case .crimson: Color(red: 0.15, green: 0.095, blue: 0.13)
         case .classicRed: Color(red: 0.065, green: 0.061, blue: 0.062)
@@ -21,6 +24,7 @@ extension WidgetTheme {
     var ink: Color {
         switch self {
         case .runway: Color(red: 0.64, green: 0.225, blue: 0.085)
+        case .christmas: Color(red: 1, green: 0.83, blue: 0.50)
         case .rain: Color(red: 0.72, green: 0.86, blue: 0.61)
         case .crimson: Color(red: 1, green: 0.65, blue: 0.76)
         case .classicRed: Color(red: 1, green: 0.34, blue: 0.34)
@@ -58,7 +62,7 @@ struct CodexWidgetStyledContainer<Content: View>: View {
                 WidgetGridTexture(color: palette.separator)
             }
             content
-                .padding(14)
+                .padding(12)
         }
         .foregroundStyle(palette.primary)
     }
@@ -134,13 +138,18 @@ extension WidgetStylePalette {
         let light = theme.usesLightSurface
         let primary = light ? Color(white: 0.105) : Color(white: 0.975)
         let accent = monochrome || theme == .monochrome ? primary : theme.ink
+        let highlight: Color = switch theme {
+        case .christmas where !monochrome: WidgetTheme.holly
+        case .runway where !monochrome: Color(red: 0.22, green: 0.385, blue: 0.255)
+        default: accent
+        }
         return WidgetStylePalette(
             primary: primary,
             secondary: primary.opacity(light ? 0.74 : 0.76),
             accent: accent,
             track: primary.opacity(light ? 0.12 : 0.16),
             separator: primary.opacity(light ? 0.1 : 0.11),
-            highlight: theme == .runway && !monochrome ? Color(red: 0.22, green: 0.385, blue: 0.255) : accent
+            highlight: highlight
         )
     }
 }

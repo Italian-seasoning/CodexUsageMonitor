@@ -76,14 +76,33 @@ struct OverviewUsage {
         }
     }
 
+    enum Range: Int, CaseIterable {
+        case week = 7, month = 30
+    }
+
+    // Each missing measurement starts a new series. A quiet day is a real zero.
+    var lineSamples: [AgentReading] {
+        agents.flatMap { agent -> [AgentReading] in
+            var run = 0
+            return points.compactMap { point in
+                guard let value = agent.value(on: point.date) else {
+                    run += 1
+                    return nil
+                }
+                return AgentReading(provider: agent.provider, point: point, value: value, run: run)
+            }
+        }
+    }
+
+    let range: Range
     let agents: [Agent]
     let points: [AnalysisChartPoint]
     let today: Date
     let measure: UsageMeasure
     let todayUsage: Totals
-    let weekUsage: Totals
+    let periodUsage: Totals
     let partial: Bool
-    var weekValue: Double? {
+    var periodValue: Double? {
         let sum = points.reduce(0) { $0 + $1.value }
         guard sum > 0 || agents.allSatisfy({ $0.unavailable.isEmpty }) else { return nil }
         return agents.isEmpty ? nil : sum
@@ -94,16 +113,17 @@ struct OverviewUsage {
     }
 
     init(snapshots: [UsageProvider: CodexUsageSnapshot], measure: UsageMeasure,
-         t3: T3Usage? = nil, t3Only: Bool = false,
+         t3: T3Usage? = nil, t3Only: Bool = false, range: Range = .week,
          calendar: Calendar = .current, now: Date = .now) {
         self.measure = measure
+        self.range = range
         let end = calendar.startOfDay(for: now)
         today = end
-        let start = calendar.date(byAdding: .day, value: -6, to: end) ?? end
+        let start = calendar.date(byAdding: .day, value: 1 - range.rawValue, to: end) ?? end
         var rows: [Agent] = []
-        var week = Totals()
+        var period = Totals()
         var current = Totals()
-        var incomplete = t3?.incomplete == true
+        var incomplete = (range == .month ? t3?.incompleteHistory : t3?.incomplete) == true
         for provider in UsageProvider.allCases {
             let snapshot = snapshots[provider] ?? .empty(for: provider)
             guard snapshot.provider == provider else { continue }
@@ -116,7 +136,7 @@ struct OverviewUsage {
             for day in recent {
                 let date = calendar.startOfDay(for: day.date)
                 if date == end { current.add(day) }
-                week.add(day)
+                period.add(day)
                 // A padded zero cannot fill in the unknown price or request
                 // count of a T3-only session on the same date.
                 if let amount = day.reportedValue(for: measure), amount > 0 || day.usage.hasUsage {
@@ -130,7 +150,7 @@ struct OverviewUsage {
             rows.append(Agent(provider: provider, days: values, unavailable: unknown))
         }
         agents = rows
-        weekUsage = week
+        periodUsage = period
         todayUsage = current
         partial = incomplete
         let slots = AnalysisChartData.filled([], over: start...end, calendar: calendar)
@@ -149,60 +169,94 @@ struct OverviewUsage {
 }
 
 enum OverviewScope: String {
-    case all, t3, forecast
+    case usage, forecast
 }
 
 struct OverviewView: View {
     let snapshots: [UsageProvider: CodexUsageSnapshot]
     let measure: UsageMeasure
     let t3: T3Usage
+    @AppStorage("Runway.overviewRange") private var range = OverviewUsage.Range.week
     @Binding var scope: OverviewScope
-    @State private var forecastsT3 = false
+    @Binding var t3Only: Bool
     let showAgent: (UsageProvider) -> Void
     let refresh: () -> Void
 
     var body: some View {
         VStack(spacing: AppSpacing.xxs) {
-            Picker("Overview", selection: $scope) {
-                Text("All activity").tag(OverviewScope.all)
-                if t3.status != .disabled { Text("T3 Code").tag(OverviewScope.t3) }
-                Text("Forecast").tag(OverviewScope.forecast)
+            HStack(spacing: AppSpacing.xs) {
+                Picker("Overview", selection: $scope) {
+                    Text("Usage").tag(OverviewScope.usage)
+                    Text("Forecast").tag(OverviewScope.forecast)
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.regular)
+                if t3.status == .connected {
+                    Picker("Activity source", selection: $t3Only) {
+                        Text("All activity").tag(false)
+                        Text("T3 Code").tag(true)
+                    }
+                    .labelsHidden().pickerStyle(.menu).fixedSize()
+                    .help("Filter usage and token forecasts. Allowances always cover all activity.")
+                }
             }
-            .pickerStyle(.segmented).labelsHidden().controlSize(.regular)
             .padding(.horizontal, AppSpacing.md)
             if scope == .forecast {
-                ForecastView(snapshots: snapshots, t3: t3, refresh: refresh, t3Only: $forecastsT3)
+                ForecastView(snapshots: snapshots, t3: t3, refresh: refresh, t3Only: t3Only)
             } else {
-                dashboard.id(scope)
+                dashboard.id(t3Only)
             }
         }
-        .onChange(of: scope) { previous, next in
-            if next == .forecast { forecastsT3 = previous == .t3 && t3.status == .connected }
+        .onChange(of: t3.status, initial: true) { _, status in
+            if status != .connected { t3Only = false }
         }
     }
 
     @ViewBuilder private var dashboard: some View {
-        let usage = OverviewUsage(snapshots: snapshots, measure: measure, t3: t3, t3Only: scope == .t3)
-        if usage.agents.isEmpty {
-            ContentUnavailableView {
-                Label(scope == .t3 ? "No T3 Code activity" : "No activity in the last 7 days", systemImage: "chart.bar.xaxis")
-            } description: {
-                Text(scope == .t3 ? t3.status.detail : "Runway combines local activity from Codex, Claude Code and OpenCode. Check usage sources to see what’s available.")
-            } actions: {
-                Button("Refresh agents", action: refresh)
+        let usage = OverviewUsage(snapshots: snapshots, measure: measure, t3: t3, t3Only: t3Only, range: range)
+        VStack(spacing: 0) {
+            chartOptions
+            if usage.agents.isEmpty {
+                ContentUnavailableView {
+                    Label("No activity in the last \(range.rawValue) days", systemImage: "chart.bar.xaxis")
+                } description: {
+                    Text(t3Only ? "No sessions linked to T3 Code for this period." : "Check usage sources to see which agents are available.")
+                } actions: {
+                    Button("Refresh agents", action: refresh)
+                }
+            } else {
+                OverviewDashboard(usage: usage, clientNote: clientNote, showAgent: showAgent, lines: lines)
+                    .id(range)
             }
-        } else {
-            OverviewDashboard(usage: usage, clientNote: clientNote, showAgent: showAgent)
         }
     }
 
+    @AppStorage("Runway.overviewLines") private var lines = true
+
+    private var chartOptions: some View {
+        HStack {
+            Picker("History", selection: $range) {
+                ForEach(OverviewUsage.Range.allCases, id: \.self) { period in
+                    Text("\(period.rawValue) days").tag(period)
+                }
+            }
+            Spacer()
+            Picker("Chart style", selection: $lines) {
+                Image(systemName: "chart.xyaxis.line").accessibilityLabel("Lines by agent").tag(true)
+                Image(systemName: "chart.bar.fill").accessibilityLabel("Stacked bars").tag(false)
+            }
+            .help("Compare agents with lines or stack their usage in bars")
+        }
+        .labelsHidden().pickerStyle(.segmented).controlSize(.small)
+        .padding(.horizontal, AppSpacing.md).padding(.top, AppSpacing.xxs)
+    }
+
     private var clientNote: String? {
-        if scope == .t3 {
-            return t3.directSessionCount == 0
+        if t3Only {
+            return t3.directSessionCount == 0 && !(range == .month && t3.hasDirectHistory)
                 ? "Sessions linked to T3 Code are already counted under each agent."
                 : "Includes completed T3 turns missing from agent logs. Those turns have no request count or price."
         }
-        return t3.supplementedThisWeek
+        return (range == .month ? t3.supplements.values.contains { !$0.isEmpty } : t3.supplementedThisWeek)
             ? "Includes completed T3 turns missing from agent logs. Their request counts and prices are unknown." : nil
     }
 }
@@ -213,6 +267,7 @@ private struct OverviewDashboard: View {
     let usage: OverviewUsage
     let clientNote: String?
     let showAgent: (UsageProvider) -> Void
+    let lines: Bool
     @State private var inspected: Date?
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
@@ -225,16 +280,17 @@ private struct OverviewDashboard: View {
                 VStack(alignment: .leading, spacing: AppSpacing.md) {
                     HStack(alignment: .top, spacing: AppSpacing.md) {
                         metric("Today", value: usage.todayValue, totals: usage.todayUsage)
-                        metric("Last 7 days", value: usage.weekValue, totals: usage.weekUsage)
+                        metric("Last \(usage.range.rawValue) days", value: usage.periodValue, totals: usage.periodUsage)
                     }
                     if usage.points.contains(where: { $0.value > 0 }) {
                         UsageChart(points: usage.points, measure: measure, scale: .daily,
-                                   title: "Daily \(measure.title.lowercased()) by agent for the last seven days",
+                                   title: "Daily \(measure.title.lowercased()) by agent for the last \(usage.range.rawValue) days",
+                                   comparison: lines ? usage.lineSamples : nil,
                                    onInspect: { inspected = $0 })
                             .frame(height: min(360, max(124, geometry.size.height - 300)))
                     } else {
-                        Text(usage.weekValue == nil ? "No recorded \(measure.title.lowercased()) for this week." :
-                            "No \(measure.title.lowercased()) in the last seven days.")
+                        Text(usage.periodValue == nil ? "No recorded \(measure.title.lowercased()) for this period." :
+                            "No \(measure.title.lowercased()) in the selected period.")
                             .foregroundStyle(.secondary)
                     }
                     Divider()
@@ -293,7 +349,7 @@ private struct OverviewDashboard: View {
                 Text("Local usage").frame(maxWidth: .infinity, alignment: .leading)
                 Text(day == usage.today ? "Today" : day.formatted(.dateTime.month(.abbreviated).day()))
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                Text("7 days").frame(maxWidth: .infinity, alignment: .trailing)
+                Text("\(usage.range.rawValue) days").frame(maxWidth: .infinity, alignment: .trailing)
                 Color.clear.frame(width: 12, height: 1)
             }
             .foregroundStyle(AppPalette.muted)
@@ -328,7 +384,7 @@ private struct OverviewDashboard: View {
                 .buttonStyle(SessionButtonStyle())
                 .help("Open \(agent.provider.displayName) activity")
                 .accessibilityLabel(agent.provider.displayName)
-                .accessibilityValue("\(day.formatted(date: .abbreviated, time: .omitted)), \(exact(agent.value(on: day))), last seven days, \(exact(agent.total))")
+                .accessibilityValue("\(day.formatted(date: .abbreviated, time: .omitted)), \(exact(agent.value(on: day))), last \(usage.range.rawValue) days, \(exact(agent.total))")
                 .accessibilityHint("Opens this agent’s activity.")
             }
         }

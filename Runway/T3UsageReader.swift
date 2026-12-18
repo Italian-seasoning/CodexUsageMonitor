@@ -50,7 +50,7 @@ struct T3Usage {
         linked[provider] = sessions
         let today = calendar.startOfDay(for: now)
         guard let start = calendar.date(byAdding: .day, value: -6, to: today),
-              let historyStart = calendar.date(byAdding: .day, value: -28, to: today) else { return }
+              let historyStart = calendar.date(byAdding: .day, value: -29, to: today) else { return }
         var native: [String: [Date: CodexSessionSummary]] = [:]
         for row in snapshot?.recentSessions ?? [] where row.updatedAt <= now {
             let day = calendar.startOfDay(for: row.updatedAt)
@@ -151,7 +151,7 @@ struct T3UsageReader {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK,
-              let start = calendar.date(byAdding: .day, value: -28, to: calendar.startOfDay(for: now))
+              let start = calendar.date(byAdding: .day, value: -29, to: calendar.startOfDay(for: now))
         else { return T3Usage(status: .unavailable) }
         let drivers: [(String, UsageProvider)] = [("codex", .codex), ("claudeAgent", .claude), ("opencode", .opencode)]
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)

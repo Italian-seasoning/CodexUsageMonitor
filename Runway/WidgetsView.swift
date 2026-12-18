@@ -706,6 +706,7 @@ private extension WidgetPresetMode {
         switch self {
         case .rain: "Moss"
         case .autumn: "Ember"
+        case .christmas: "Christmas"
         case .summer: "Rosewood"
         case .classicRed: "Classic Red"
         case .darkGlass: "Graphite"

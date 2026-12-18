@@ -52,7 +52,7 @@ struct CodexUsageCardPreview: View {
 
     private var dark: Bool {
         switch settings.theme {
-        case .crimson, .classicRed, .darkGlass, .rain, .autumn: true
+        case .crimson, .classicRed, .darkGlass, .rain, .autumn, .christmas: true
         case .frostedWhite, .runway: false
         case .monochrome: colorScheme == .dark
         }

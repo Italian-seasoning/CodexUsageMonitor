@@ -78,7 +78,7 @@ struct WidgetHero: View {
         VStack(alignment: .leading, spacing: compact ? 2 : 4) {
             Text(content.heroValue)
                 .font(.system(
-                    size: content.heroValue.count > 12 ? 20 : compact ? 32 : 42,
+                    size: content.heroValue.count > 12 ? (compact ? 16 : 22) : compact ? 28 : 38,
                     weight: .semibold,
                     design: .rounded
                 ))
@@ -86,9 +86,9 @@ struct WidgetHero: View {
                 .monospacedDigit()
                 .foregroundStyle(palette.primary)
                 .lineLimit(content.heroValue.count > 12 ? 2 : 1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.72)
             Text(content.heroLabel)
-                .font(.system(size: compact ? WidgetTypeScale.label : WidgetTypeScale.body, weight: .medium))
+                .font(.system(size: compact ? 11 : WidgetTypeScale.body, weight: .medium))
                 .foregroundStyle(palette.secondary)
                 .lineLimit(2).minimumScaleFactor(0.85)
         }
@@ -122,32 +122,68 @@ struct WidgetMiniBars: View {
     var chart: WidgetChartContent
     var palette: WidgetStylePalette
 
-    private var displayedPoints: [WidgetChartPoint] {
-        guard chart.points.count > 14, let last = chart.points.last else { return chart.points }
-        let step = Int(ceil(Double(chart.points.count - 1) / 13))
-        return stride(from: 0, to: chart.points.count - 1, by: step).map { chart.points[$0] } + [last]
-    }
-
     var body: some View {
         GeometryReader { geometry in
             let maximum = max(chart.points.map(\.value).max() ?? 0, 0.000001)
-            HStack(alignment: .bottom, spacing: 4) {
-                ForEach(displayedPoints) { point in
+            let slot = geometry.size.width / CGFloat(max(1, chart.points.count))
+            let width = min(18, slot * 0.64)
+            HStack(alignment: .bottom, spacing: 0) {
+                ForEach(chart.points) { point in
                     let latest = point.id == chart.points.last?.id
                     let height = max(2, geometry.size.height * point.value / maximum)
-                    ZStack(alignment: .bottom) {
-                        Capsule().fill(palette.track.opacity(0.45))
-                        Capsule()
-                            .fill(palette.accent.opacity(latest ? 1 : 0.55).gradient)
-                            .frame(height: height)
-                    }
-                    .frame(maxWidth: displayedPoints.count < 4 ? 28 : .infinity)
+                    RoundedRectangle(cornerRadius: min(4, width / 3), style: .continuous)
+                        .fill(point.value == 0 ? palette.track : latest ? palette.highlight : palette.accent.opacity(0.65))
+                        .frame(width: width, height: height)
+                        .frame(width: slot)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .accessibilityElement()
         .accessibilityLabel(chart.accessibilitySummary)
+    }
+}
+
+/// A large widget reserves a single region between the headline and footer.
+/// Compact widgets use the same plot without the date axis.
+struct WidgetTrend: View {
+    var chart: WidgetChartContent
+    var palette: WidgetStylePalette
+    var title: String
+    var line = false
+    var domain: ClosedRange<Double>? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 11, weight: .medium))
+            if let first = chart.points.first, let last = chart.points.last, chart.points.count >= 2 {
+                ZStack {
+                    VStack(spacing: 0) {
+                        ForEach(0..<3, id: \.self) { index in
+                            Rectangle().fill(palette.separator).frame(height: 0.5)
+                            if index < 2 { Spacer(minLength: 0) }
+                        }
+                    }
+                    if line {
+                        WidgetSparkline(chart: chart, palette: palette, fixedDomain: domain)
+                    } else {
+                        WidgetMiniBars(chart: chart, palette: palette)
+                    }
+                }
+                HStack {
+                    let sameDay = Calendar.current.isDate(first.date, inSameDayAs: last.date)
+                    Text(first.date, style: sameDay ? .time : .date)
+                    Spacer()
+                    Text(last.date, style: sameDay ? .time : .date)
+                }
+                .font(.system(size: 10)).monospacedDigit()
+            } else {
+                Text("Waiting for more history")
+                    .font(.caption)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .foregroundStyle(palette.secondary)
     }
 }
 
@@ -316,22 +352,6 @@ struct WidgetAllowanceMeter: View {
     }
 }
 
-struct WidgetDotPlot: View {
-    var chart: WidgetChartContent
-    var palette: WidgetStylePalette
-
-    var body: some View {
-        Chart(chart.points) { point in
-            PointMark(x: .value("Date", point.date), y: .value("Value", point.value))
-                .foregroundStyle(point.id == chart.points.last?.id ? palette.accent : palette.accent.opacity(0.5))
-                .symbolSize(28)
-        }
-        .chartYScale(domain: 0...max(1, (chart.points.map(\.value).max() ?? 0) * 1.15))
-        .chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden)
-        .accessibilityElement(children: .ignore).accessibilityLabel(chart.accessibilitySummary)
-    }
-}
-
 struct WidgetValueGrid: View {
     var values: [WidgetLabeledValue]
     var palette: WidgetStylePalette
@@ -339,7 +359,7 @@ struct WidgetValueGrid: View {
 
     var body: some View {
         LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .topLeading), count: columns),
+            columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8, alignment: .topLeading), count: columns),
             alignment: .leading,
             spacing: 8
         ) {
@@ -347,12 +367,12 @@ struct WidgetValueGrid: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Rectangle().fill(palette.separator).frame(height: 1).padding(.bottom, 1)
                     Text(item.value)
-                        .font(.system(size: WidgetTypeScale.value, weight: .semibold, design: .rounded))
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.72)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.73)
                     Text(item.label)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(palette.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -370,8 +390,9 @@ struct WidgetInlineValue: View {
     var palette: WidgetStylePalette
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(item.label).font(.system(size: 11)).foregroundStyle(palette.secondary)
+                .lineLimit(2).minimumScaleFactor(0.75)
             Spacer(minLength: 0)
             Text(item.value).font(.system(size: 13, weight: .semibold, design: .rounded))
                 .monospacedDigit().lineLimit(2).minimumScaleFactor(0.85)

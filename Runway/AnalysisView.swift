@@ -112,13 +112,6 @@ struct AnalysisView: View {
     var health: SnapshotHealth
     @Binding var selection: AnalysisSelection
 
-    private var periodBinding: Binding<UsagePeriod?> {
-        Binding(get: { selection.usesCustomDates ? nil : selection.period }, set: {
-            selection.usesCustomDates = $0 == nil
-            if let period = $0 { selection.period = period }
-        })
-    }
-
     var body: some View {
         let trend = UsageTrend(snapshot: snapshot, selection: selection)
         GeometryReader { geometry in
@@ -146,11 +139,11 @@ struct AnalysisView: View {
 
     private var periodControls: some View {
         VStack(spacing: AppSpacing.xs) {
-            Picker("Period", selection: periodBinding) {
+            Picker("Period", selection: $selection.selectedPeriod) {
                 ForEach(UsagePeriod.allCases) { period in
-                    Text(period.title).tag(Optional(period))
+                    Text(period.title).tag(TrendPeriod.preset(period))
                 }
-                Text("Custom").tag(nil as UsagePeriod?)
+                Text("Custom").tag(TrendPeriod.custom)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
