@@ -2,97 +2,197 @@ import Charts
 import AppKit
 import SwiftUI
 
-struct LimitSummaryStrip: View {
-    var snapshot: CodexUsageSnapshot
+struct AllowanceSummary: View {
+    var limits: CodexRateLimits
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 1)], spacing: 1) {
-            if snapshot.rateLimits?.showsFiveHour == true {
-            LimitSummaryCell(
-                label: "5-hour",
-                value: percent(snapshot.rateLimits?.fiveHour),
-                detail: reset(snapshot.rateLimits?.fiveHour)
-            )
+        VStack(alignment: .leading, spacing: AppSpacing.xs) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Remaining allowance")
+                    .font(.system(size: AppTypeScale.body, weight: .semibold))
+                Spacer(minLength: 4)
+                if let date = limits.preferredWindow?.observedAt {
+                    let style: Date.FormatStyle.DateStyle = Calendar.current.isDateInToday(date) ? .omitted : .abbreviated
+                    Text("Read \(date.formatted(date: style, time: .shortened))")
+                        .font(.system(size: AppTypeScale.caption))
+                        .monospacedDigit().foregroundStyle(.secondary)
+                        .help(date.formatted(date: .abbreviated, time: .shortened))
+                }
             }
-            LimitSummaryCell(
-                label: "Weekly",
-                value: percent(snapshot.rateLimits?.weekly),
-                detail: reset(snapshot.rateLimits?.weekly)
-            )
-            LimitSummaryCell(
-                label: "Pace",
-                value: snapshot.rateLimits?.pace.label ?? "Unavailable",
-                detail: "Based on elapsed time"
-            )
-            LimitSummaryCell(
-                label: "Next reset",
-                value: snapshot.rateLimits?.nearestReset?.resetText() ?? "—",
-                detail: "Local Codex record"
-            )
+            AllowanceClock(limits: limits) { forecasts in
+                HStack(alignment: .top, spacing: AppSpacing.lg) {
+                    ForEach(forecasts, id: \.window.windowMinutes) { forecast in
+                        meter(forecast)
+                    }
+                }
+            }
         }
-        .appGlassPanel(cornerRadius: 16)
+        .padding(AppSpacing.sm)
+        .appGlassPanel()
     }
 
-    private func percent(_ window: RateLimitWindow?) -> String {
-        window.map { "\(Int($0.remainingPercent.rounded()))% left" } ?? "—"
-    }
-
-    private func reset(_ window: RateLimitWindow?) -> String {
-        window.map { "Resets in \($0.resetText())" } ?? "No current window"
+    private func meter(_ forecast: AllowanceForecast) -> some View {
+        let window = forecast.window
+        let title = window.windowMinutes == 300 ? "5-hour" : "Weekly"
+        let current = window.isCurrent() && forecast.outlook != .inconsistent
+        let remaining = window.remainingPercent
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(title).foregroundStyle(AppPalette.muted)
+                Spacer(minLength: 0)
+                Text(current ? remaining.compactPercentString : "—")
+                    .font(.system(size: 17, weight: .semibold))
+                    .monospacedDigit()
+            }
+            FractionBar(fraction: current ? remaining / 100 : 0, tint: AppPalette.chartAccent)
+            if current {
+                let reset = window.resetsAt.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+                Text("Resets \(reset)")
+                    .help(window.resetsAt.formatted(date: .complete, time: .shortened))
+                if forecast.outlook != .stale, let rate = limits.consumptionPer15Minutes(for: window) {
+                    Text("≈\(rate.formatted(.number.precision(.fractionLength(1)))) pts / 15 min")
+                        .help("Estimated percentage points consumed per 15 minutes")
+                }
+                switch forecast.outlook {
+                case .beforeReset, .throughReset, .exhausted:
+                    Text(forecast.headline).fontWeight(.semibold)
+                        .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                        .help(forecast.detail)
+                default:
+                    EmptyView()
+                }
+            } else {
+                Text("Awaiting refresh")
+            }
+        }
+        .font(.system(size: AppTypeScale.caption))
+        .foregroundStyle(AppPalette.muted)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
-private struct LimitSummaryCell: View {
-    var label: String
-    var value: String
-    var detail: String
+/// Claude can report both windows at the same timestamp. Keep each series
+/// independent and drop invalid samples before plotting remaining percentages.
+struct AllowanceHistory {
+    let short: [AnalysisChartPoint]
+    let weekly: [AnalysisChartPoint]
+    let readings: [AnalysisChartPoint]
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(label)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-            Text(detail)
-                .font(.system(size: 9))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+    init(_ history: [RateLimitHistoryPoint], showsFiveHour: Bool) {
+        func series(_ key: KeyPath<RateLimitHistoryPoint, Double?>) -> [AnalysisChartPoint] {
+            var readings: [Date: Double] = [:]
+            for point in history {
+                guard let value = point[keyPath: key], (0...100).contains(value) else { continue }
+                readings[point.date] = 100 - value
+            }
+            return readings.map { AnalysisChartPoint(date: $0.key, value: $0.value) }.sorted { $0.date < $1.date }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(Color.clear)
+        short = showsFiveHour ? series(\.fiveHourUsedPercent) : []
+        weekly = series(\.weeklyUsedPercent)
+        let times = Set((short + weekly).map(\.date))
+        readings = times.sorted().map { AnalysisChartPoint(date: $0, value: 0) }
     }
 }
 
 struct LimitHistoryChart: View {
-    var history: [RateLimitHistoryPoint]
+    let history: [RateLimitHistoryPoint]
     var showsFiveHour = true
+    @State private var selection = PlotInspection()
 
     var body: some View {
-        if history.isEmpty {
-            Text("Rate-limit history will appear after Codex reports a limit window.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        } else {
-            Chart(history) { point in
-                if showsFiveHour, let value = point.fiveHourUsedPercent {
-                    LineMark(x: .value("Time", point.date), y: .value("5-hour", 100 - value))
-                        .foregroundStyle(by: .value("Window", "5-hour"))
+        let series = AllowanceHistory(history, showsFiveHour: showsFiveHour)
+        let readings = series.readings
+        let inspection = selection.index.flatMap { readings.indices.contains($0) ? readings[$0].date : nil }
+        if let first = readings.first?.date, let last = readings.last?.date, first < last {
+            VStack(alignment: .leading, spacing: AppSpacing.xs) {
+                HStack(spacing: AppSpacing.md) {
+                    if !series.short.isEmpty { key("5-hour", points: series.short, inspection: inspection, dashed: false) }
+                    if !series.weekly.isEmpty { key("Weekly", points: series.weekly, inspection: inspection, dashed: !series.short.isEmpty) }
                 }
-                if let value = point.weeklyUsedPercent {
-                    LineMark(x: .value("Time", point.date), y: .value("Weekly", 100 - value))
-                        .foregroundStyle(by: .value("Window", "Weekly"))
+                Chart {
+                    marks("5-hour", points: series.short, inspection: inspection, dashed: false)
+                    marks("Weekly", points: series.weekly, inspection: inspection, dashed: !series.short.isEmpty)
+                    if let inspection {
+                        RuleMark(x: .value("Reading", inspection))
+                            .foregroundStyle(.primary.opacity(0.45)).accessibilityHidden(true)
+                    }
                 }
+                .chartYScale(domain: 0...100)
+                .chartXScale(domain: first...last)
+                .chartYAxis {
+                    AxisMarks(values: [0.0, 50.0, 100.0]) { tick in
+                        AxisGridLine().foregroundStyle(.primary.opacity(0.2))
+                        if let percent = tick.as(Double.self) {
+                            AxisValueLabel { Text("\(Int(percent))%") }
+                                .foregroundStyle(AppPalette.muted)
+                        }
+                    }
+                }
+                .chartXAxis(.hidden)
+                .chartOverlay { proxy in
+                    GeometryReader { geometry in
+                        if let frame = proxy.plotFrame.map({ geometry[$0] }) {
+                            PlotInput(proxy: proxy, frame: frame, points: readings, inspection: $selection)
+                        }
+                    }
+                }
+                .accessibilityLabel("Remaining allowance over time")
+                .accessibilityAdjustableAction { direction in
+                    selection.move(direction == .increment ? 1 : -1, count: readings.count)
+                }
+                .frame(height: 105)
+                HStack {
+                    if let inspection {
+                        Text(inspection.formatted(date: .abbreviated, time: .shortened))
+                    } else {
+                        Text(first.formatted(date: .abbreviated, time: .shortened))
+                        Spacer()
+                        Text(last.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+                .font(.system(size: AppTypeScale.caption)).foregroundStyle(AppPalette.muted)
             }
-            .chartYScale(domain: 0...100)
-            .chartForegroundStyleScale(domain: showsFiveHour ? ["5-hour", "Weekly"] : ["Weekly"], range: showsFiveHour ? [AppPalette.accent, AppPalette.accent.opacity(0.7)] : [AppPalette.accent])
-            .chartLegend(position: .bottom, spacing: 8)
-            .frame(height: 120)
+        } else {
+            Text(readings.isEmpty ? "No allowance history yet." : "History will appear after another reading.")
+                .font(.system(size: AppTypeScale.caption)).foregroundStyle(.secondary)
+        }
+    }
+
+    private func style(_ dashed: Bool) -> StrokeStyle {
+        StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: dashed ? [5, 4] : [])
+    }
+
+    private func key(_ title: String, points: [AnalysisChartPoint], inspection: Date?, dashed: Bool) -> some View {
+        let value = inspection.map { date in points.first { $0.date == date }?.value } ?? points.last?.value
+        return HStack(spacing: 5) {
+            Path { path in
+                path.move(to: .init(x: 1, y: 3))
+                path.addLine(to: .init(x: 23, y: 3))
+            }
+            .stroke(dashed ? Color.primary : AppPalette.chartAccent, style: style(dashed))
+            .frame(width: 24, height: 6).accessibilityHidden(true)
+            Text(title)
+            Text(value?.compactPercentString ?? "—").monospacedDigit()
+        }
+        .font(.system(size: AppTypeScale.label))
+        .accessibilityElement(children: .combine)
+    }
+
+    @ChartContentBuilder
+    private func marks(_ title: String, points: [AnalysisChartPoint], inspection: Date?, dashed: Bool) -> some ChartContent {
+        ForEach(points) { point in
+            LineMark(x: .value("Time", point.date), y: .value("Remaining", point.value),
+                     series: .value("Window", title))
+                .foregroundStyle(dashed ? Color.primary : AppPalette.chartAccent)
+                .lineStyle(style(dashed))
+                .accessibilityLabel("\(title) · \(point.date.formatted(date: .abbreviated, time: .shortened))")
+                .accessibilityValue("\(point.value.compactPercentString) remaining")
+            if points.count == 1 || point.date == inspection {
+                PointMark(x: .value("Time", point.date), y: .value("Remaining", point.value))
+                    .foregroundStyle(dashed ? Color.primary : AppPalette.chartAccent)
+                    .accessibilityHidden(true)
+            }
         }
     }
 }
@@ -105,10 +205,10 @@ struct LimitPreferencesView: View {
     @State private var phoneTestStatus: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: AppSpacing.xs) {
             if showsMonitoring {
-            Text("Updates follow local changes while Runway and ChatGPT or Codex are running. Widgets keep their last snapshot after either app quits. You can refresh manually at any time.")
-                .font(.system(size: 10))
+            Text("Codex updates while ChatGPT, Codex or T3 Code is open. Claude Code and OpenCode update as they write.")
+                .font(.system(size: AppTypeScale.micro))
                 .foregroundStyle(.secondary)
 
             LabeledContent("Menu bar") {
@@ -122,7 +222,7 @@ struct LimitPreferencesView: View {
             }
             if settingsModel.settings.menuBarDisplayMode == .hidden {
                 Text("Reopen Runway to show the menu bar item again.")
-                    .font(.system(size: 10))
+                    .font(.system(size: AppTypeScale.micro))
                     .foregroundStyle(.secondary)
             }
 
@@ -142,7 +242,7 @@ struct LimitPreferencesView: View {
             }
             if showsNotifications {
             DisclosureGroup("Notifications") {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: AppSpacing.xs) {
             Toggle("Desktop reset and limit alerts", isOn: $settingsModel.settings.notificationsEnabled)
                 .onChange(of: settingsModel.settings.notificationsEnabled) { _, enabled in
                     guard enabled else {
@@ -185,12 +285,12 @@ struct LimitPreferencesView: View {
                 }
 
             if settingsModel.settings.phoneNotificationsEnabled {
-                Text("Automatic reset alerts require Runway and ChatGPT or Codex to be running. Install ntfy on your iPhone, then subscribe to this private topic. The topic is stored in Keychain.")
-                    .font(.system(size: 10))
+                Text("Automatic reset alerts require Runway to be open alongside ChatGPT, Codex or T3 Code. Install ntfy on your iPhone, then subscribe to this private topic. The topic is stored in Keychain.")
+                    .font(.system(size: AppTypeScale.micro))
                     .foregroundStyle(.secondary)
                 if let phoneTopicURL {
                     Text(phoneTopicURL)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: AppTypeScale.micro, design: .monospaced))
                         .textSelection(.enabled)
                     HStack {
                         Button("Copy topic URL") {
@@ -207,7 +307,7 @@ struct LimitPreferencesView: View {
                         }
                         if let phoneTestStatus {
                             Text(phoneTestStatus)
-                                .font(.system(size: 10))
+                                .font(.system(size: AppTypeScale.micro))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -223,7 +323,7 @@ struct LimitPreferencesView: View {
                 }
             }
             }
-                }.padding(.top, 8)
+                }.padding(.top, AppSpacing.xs)
             }
             }
         }

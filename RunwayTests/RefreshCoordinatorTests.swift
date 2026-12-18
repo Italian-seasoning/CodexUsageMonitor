@@ -4,6 +4,24 @@ import Testing
 
 @Suite
 struct RefreshCoordinatorTests {
+    @Test("Astra prices cached inputs and applies the long rate only above 272K per request")
+    func astraCost() throws {
+        let price = try #require(ModelPricingCatalog.pricing(for: "gpt-6.3-astra-2026-12-01"))
+        var usage = TokenUsage(input: 272_000, cachedInput: 270_000, output: 1000, reasoningOutput: 100, total: 273_000)
+        #expect(abs(price.estimatedCost(for: usage) - 0.164) < 0.000001)
+        usage.input += 1
+        usage.total += 1
+        #expect(abs(price.estimatedCost(for: usage) - 0.308016) < 0.000001)
+    }
+
+    @Test("Missing app data still requests a timeline from the widget cache")
+    func missingWidgetData() {
+        var requests = 0
+        let ready = CodexWidgetReloader.reloadAll(dataReady: { false }, request: { requests += 1 })
+        #expect(!ready)
+        #expect(requests == 1)
+    }
+
     @MainActor
     @Test("An index created after monitoring starts refreshes without a polling fallback")
     func newlyCreatedSessionIndexTriggersRefresh() async throws {
@@ -85,13 +103,14 @@ struct RefreshCoordinatorTests {
             await calls.record(trigger: trigger, force: force)
             return RefreshResult(outcome: .updated, snapshot: nil, message: "updated")
         }
-        for trigger: RefreshTrigger in [.launch, .foreground, .sourceChange, .fallbackTimer, .backgroundAgent, .wake] {
+        for trigger: RefreshTrigger in [.foreground, .sourceChange, .fallbackTimer, .backgroundAgent, .wake] {
             let result = await coordinator.refresh(trigger: trigger)
             #expect(result.outcome == .unchanged)
         }
         #expect(await calls.count == 0)
+        _ = await coordinator.refresh(trigger: .launch)
         _ = await coordinator.refresh(trigger: .manual)
-        #expect(await calls.values == [RecordedCall(trigger: .manual, force: true)])
+        #expect(await calls.values.map(\.trigger) == [.launch, .manual])
     }
 
     @Test("Queued source events recheck desktop presence before collecting data")
@@ -302,7 +321,7 @@ struct RefreshCoordinatorTests {
     func widgetSyncRetry() {
         #expect(SnapshotRefresh.shouldReloadWidget(outcome: .unchanged, trigger: .backgroundAgent, syncPending: true))
         #expect(!SnapshotRefresh.shouldReloadWidget(outcome: .unchanged, trigger: .launch, syncPending: false))
-        #expect(!SnapshotRefresh.shouldReloadWidget(outcome: .unchanged, trigger: .manual, syncPending: false))
+        #expect(SnapshotRefresh.shouldReloadWidget(outcome: .unchanged, trigger: .manual, syncPending: false))
         #expect(!SnapshotRefresh.shouldReloadWidget(outcome: .unchanged, trigger: .backgroundAgent, syncPending: false))
         let now = Date()
         #expect(SnapshotRefresh.shouldReloadWidget(outcome: .updated, trigger: .sourceChange, syncPending: false, lastRequested: now, now: now))

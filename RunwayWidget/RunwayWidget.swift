@@ -14,20 +14,26 @@ struct CodexUsageProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (CodexUsageEntry) -> Void) {
+        WidgetDataBridge.refreshWidgetCache()
         completion(entry(at: .now, family: context.family))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<CodexUsageEntry>) -> Void) {
-        completion(Timeline(entries: [entry(at: .now, family: context.family)], policy: .never))
+        WidgetDataBridge.refreshWidgetCache()
+        let now = Date.now
+        // Recover when a reload was coalesced or missed while the Mac slept.
+        completion(Timeline(entries: [entry(at: now, family: context.family)],
+                            policy: .after(now.addingTimeInterval(15 * 60))))
     }
 
     private func entry(at date: Date, family: WidgetFamily) -> CodexUsageEntry {
-        CodexUsageEntry(
+        let configuration = DesktopWidgetConfigurationsStore.load()
+            .configuration(for: family.desktopWidgetSize)
+            .normalized()
+        return CodexUsageEntry(
             date: date,
-            snapshot: CodexUsageSnapshotStore.load() ?? .empty,
-            configuration: DesktopWidgetConfigurationsStore.load()
-                .configuration(for: family.desktopWidgetSize)
-                .normalized()
+            snapshot: CodexUsageSnapshotStore.load(provider: configuration.provider) ?? .empty(for: configuration.provider),
+            configuration: configuration
         )
     }
 }
@@ -49,17 +55,9 @@ struct CodexUsageWidgetView: View {
             monochrome: entry.configuration.theme == .monochrome,
             now: entry.date
         )
-        .overlay(alignment: .bottomTrailing) {
-            if let observedAt = entry.snapshot.generatedAt {
-                Text("Snapshot \(observedAt.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.system(size: 8))
-                    .foregroundStyle(.secondary)
-                    .padding(3)
-            }
-        }
         .containerBackground(for: .widget) {
             if let customBackground {
-                CodexWidgetCustomImageBackground(image: customBackground, light: entry.configuration.theme == .runway)
+                CodexWidgetCustomImageBackground(image: customBackground, light: entry.configuration.theme.usesLightSurface)
             } else {
                 CodexWidgetStyleBackground(
                     style: entry.configuration.style,

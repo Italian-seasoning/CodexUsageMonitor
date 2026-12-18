@@ -8,6 +8,7 @@ enum AppTheme: String, Codable, CaseIterable, Identifiable, Sendable {
     case graphite
     case rain
     case autumn
+    case christmas
 
     var id: String { rawValue }
 }
@@ -21,6 +22,7 @@ enum AppPresenceMode: String, Codable, CaseIterable, Identifiable, Sendable {
 }
 
 enum MenuBarDisplayMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case icon
     case percentage
     case meter
     case reset
@@ -55,6 +57,8 @@ struct CodexUsageSettings: Codable, Equatable, Sendable {
     var phoneNotificationsEnabled: Bool
     var warningThreshold: Int
     var criticalThreshold: Int
+    var tracksClaude = true
+    var tracksT3 = true
 }
 
 struct SettingsLoadResult: Equatable {
@@ -203,6 +207,8 @@ private struct SettingsPayload: Decodable {
         settings.phoneNotificationsEnabled = decode(.phoneNotificationsEnabled, from: container, default: settings.phoneNotificationsEnabled, repairedFields: &repairedFields)
         settings.warningThreshold = decode(.warningThreshold, from: container, default: settings.warningThreshold, repairedFields: &repairedFields)
         settings.criticalThreshold = decode(.criticalThreshold, from: container, default: settings.criticalThreshold, repairedFields: &repairedFields)
+        settings.tracksClaude = decode(.tracksClaude, from: container, default: settings.tracksClaude, repairedFields: &repairedFields)
+        settings.tracksT3 = decode(.tracksT3, from: container, default: settings.tracksT3, repairedFields: &repairedFields)
 
         let warning = settings.warningThreshold.clamped(to: 1...100)
         if warning != settings.warningThreshold {
@@ -230,6 +236,8 @@ private struct SettingsPayload: Decodable {
         case phoneNotificationsEnabled
         case warningThreshold
         case criticalThreshold
+        case tracksClaude
+        case tracksT3
     }
 }
 

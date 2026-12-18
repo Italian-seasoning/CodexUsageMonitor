@@ -26,7 +26,7 @@ Original project: [Italian-seasoning/CodexUsageMonitor](https://github.com/Itali
 brew install --cask italian-seasoning/tap/runway
 ```
 
-Current preview: **4.0.9**. [Download the DMG](https://github.com/Italian-seasoning/CodexUsageMonitor/releases/download/v4.0.9/Runway-macOS.dmg).
+Current preview: **4.2.3**. [Download the DMG](https://github.com/Italian-seasoning/CodexUsageMonitor/releases/download/v4.2.3/Runway-macOS.dmg).
 
 Requires macOS 14 or newer on Apple silicon or Intel.
 
@@ -60,9 +60,13 @@ not replace a software license or third-party license notices.
 
 ## v4 source preview
 
-- Apple Liquid Glass workspace on macOS 26+, with a material fallback on older systems
-- Cursor-driven sidebar reveal, threshold haptics, trackpad gestures, and hover navigation
-- Clearer charts with exact values on hover and custom date ranges
+- Overview compares today with the last 7 or 30 calendar days across Codex, Claude Code and OpenCode. It counts each agent’s local history once. Codex account totals stay in Trends.
+- **Overview** has a shared source menu when T3 Code is connected. Choose **All activity** or **T3 Code** for usage and token forecasts. Allowance readings always cover all activity.
+- **Overview → Forecast** estimates tokens per agent using the median of the previous three or four complete seven-day periods, excluding today. Each allowance applies across all clients of that account. A projected run-out time assumes the recent pace continues until reset.
+- An allowance forecast needs at least three readings spanning ten minutes within the same reset window. Runway uses up to 30 minutes of recent activity and starts over after a gap longer than ten minutes. A reading expires after five minutes. Flat readings can still show how many percentage points per day or hour would last until reset.
+- Move the pointer outward through the left edge or swipe left there to pull out the floating sidebar. Pause over an icon to switch pages, or click it to switch immediately. Use ⌥⌘N to toggle the sidebar, ⌘0 for Overview and ⌘1 through ⌘6 for the other pages.
+- Inspect a day to see the exact total and the breakdown by agent. Click a graph and use the arrow keys to move between readings.
+- Choose Clear or Frosted window glass in Settings. Cursor glow follows the left edge and floating sidebar and can be turned off separately. Liquid Glass is available on macOS 26 and later, with native material on older systems. Runway follows Reduce Motion and Reduce Transparency.
 - Remaining allowance and estimated percentage-point consumption per 15 minutes
 - Account-window accuracy fixes, archived-session history, and improved widget synchronization
 
@@ -91,22 +95,35 @@ are available in the release downloads. The native macOS app retains the full wi
 - Headroom tokens saved, savings rate, and estimated cost avoided
 - Live account five-hour and weekly Codex limits, reset times, pace, and local seven-day history
 - A native menu bar meter with percentage, meter, and reset-time modes
-- Event-driven usage updates while Runway and ChatGPT or Codex are running; cached widgets remain readable after either app quits
+- Event-driven usage updates while Runway is open alongside ChatGPT, Codex or T3 Code; cached widgets remain readable after you quit
 - Independent settings for small, medium, and large widgets
 
-Runway has no periodic background refresh service. Open Runway to resume automatic
-updates, or refresh manually at any time. Widgets retain their last observation
+While a supported desktop app is running, Runway also checks for account changes
+every 90 seconds. Closing the workspace leaves the menu bar active. Quitting Runway
+stops collection. Use the menu bar refresh button for an immediate check. Widgets retain their last observation
 until Runway publishes a changed snapshot. Optional desktop and iPhone reset alerts
-depend on a refresh confirming the reset; automatic alerts require Runway and
-ChatGPT or Codex to be running.
+depend on a refresh confirming the reset; automatic alerts require Runway to be
+open alongside ChatGPT, Codex or T3 Code.
 
 App updates are checked manually with **Runway → Check for Updates…**; there are
 no scheduled update checks.
 
 ## Privacy
 
-Runway reads local Codex logs and the local Headroom database. When
-the Codex CLI or ChatGPT desktop app is installed, it also asks Codex's
+Runway reads local Codex logs and the local Headroom database. Optional Claude Code
+and OpenCode tracking uses local agent history. Claude allowance forecasts need
+readings from the optional status line in `~/.claude/runway-usage/`. Runway
+leaves your agent configuration alone.
+
+**Read T3 Code usage** in Settings controls a read-only connection to
+`~/.t3/userdata/statev2.sqlite`. Runway matches T3 sessions to enabled agents
+using provider IDs. When a native session is missing, it can use complete
+main-agent token counts from T3 for the last 30 days. These count
+toward combined usage only where the agent’s totals can be reconciled with its
+session records. T3 attribution stays in memory. Runway skips T3’s overlapping
+usage cache and never reads conversation text from its database.
+
+When the Codex CLI or ChatGPT desktop app is installed, Runway also asks Codex's
 app-server for account daily usage, lifetime totals, and current limits. The app-server may
 contact OpenAI using your existing sign-in. The monitor does not upload prompts,
 responses, or local session history. GitHub is
@@ -130,12 +147,23 @@ Release packaging and GitHub publishing are documented in
 
 ## Version
 
-Latest published Mac preview: **4.0.9**. Windows and Linux clients: **4.0.1**.
+Latest published Mac preview: **4.2.3**. Windows and Linux clients: **4.0.1**.
 
-4.0.9 fixes installer rollback: preparation failures leave the running installation intact, and later failures restore previous refresh jobs and reopen the app if it was running. Successful installations retain duplicate-app cleanup and legacy-agent retirement.
+4.2.3 adds two-finger horizontal swipes between agents in Overview, Activity, Trends,
+Sessions and Models. Start away from the left edge, which opens navigation.
+The menu bar has a new Runway icon, an icon-only mode and per-agent usage and limits.
 
-Includes GPT-6.1 Sol usage and API-equivalent cost estimates.
-Streams session and Headroom logs to reduce refresh memory use on large histories.
+4.2.2 lets widgets fetch updates directly and retry missed reloads. Select Christmas
+in Settings → Appearance → App theme, or choose it separately for each size in Widgets.
+Choose **Use theme background** to reveal the palette when a custom image is active.
+
+4.2.1 adds an optional Christmas theme for the workspace and widgets, clearer charts,
+a shared source filter for Usage and Forecast, and a fix for leaving custom dates in Trends.
+Switch between lines and stacked bars for the last 7 or 30 days in Overview.
+
+4.2.0 adds a redesigned workspace, allowance forecasts, T3 Code attribution,
+updated desktop widgets and menu bar refresh feedback. API estimates now include
+GPT-6.3 Astra and GPT-5.3 Codex.
 
 Runway is independent software and is not affiliated with OpenAI.
 

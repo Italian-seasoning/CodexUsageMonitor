@@ -4,6 +4,7 @@ import Security
 import LocalAuthentication
 import SwiftUI
 import Testing
+import SQLite3
 @testable import Runway
 
 @Test("Install registration keeps the current app and retires duplicate build and backup paths")
@@ -100,100 +101,6 @@ func sessionBrowserFiltering() {
     #expect(!SessionRange.today.includes(now.addingTimeInterval(1), now: now))
 }
 
-@Test("Glass workspace leaves a clear gutter and stretches only at its edge")
-func glassWorkspaceKeepsTransparentCutout() {
-    let rect = CGRect(x: 0, y: 0, width: 480, height: 500)
-    let closed = WorkspaceGlassShape(pull: 0, anchor: 250).path(in: rect)
-    let stretched = WorkspaceGlassShape(pull: 1, anchor: 250).path(in: rect)
-    #expect(closed.contains(CGPoint(x: 240, y: 250)))
-    #expect(!closed.contains(CGPoint(x: 50, y: 250)))
-    #expect(stretched.contains(CGPoint(x: 50, y: 250)))
-    #expect(!stretched.contains(CGPoint(x: 50, y: 60)))
-    #expect(!closed.contains(CGPoint(x: 479, y: 499)))
-}
-
-@Test("Dock hover covers full rows and remains vertically centered at every window size")
-func glassDockHoverGeometry() {
-    for windowHeight: CGFloat in [460, 500, 720] {
-        let top = (windowHeight - WorkspaceNavigationGeometry.height) / 2
-        for (index, section) in AppSection.allCases.enumerated() {
-            let y = top + 7 + CGFloat(index) * WorkspaceNavigationGeometry.rowHeight
-            for x: CGFloat in [12.5, 20, 41, 62, 69.5] {
-                for offset: CGFloat in [0.5, 24.5, 48.5] {
-                    #expect(WorkspaceNavigationGeometry.section(at: CGPoint(x: x, y: y + offset), height: windowHeight) == section)
-                }
-            }
-        }
-        #expect(WorkspaceNavigationGeometry.section(at: CGPoint(x: 41, y: top + 1), height: windowHeight) == AppSection.allCases.first)
-        #expect(WorkspaceNavigationGeometry.section(at: CGPoint(x: 41, y: windowHeight - top - 1), height: windowHeight) == AppSection.allCases.last)
-        #expect(WorkspaceNavigationGeometry.section(at: CGPoint(x: 71, y: windowHeight / 2), height: windowHeight) == nil)
-        #expect(WorkspaceNavigationGeometry.section(at: CGPoint(x: 41, y: top - 1), height: windowHeight) == nil)
-        #expect(WorkspaceNavigationGeometry.isEdge(CGPoint(x: 80, y: windowHeight / 2), height: windowHeight))
-        #expect(!WorkspaceNavigationGeometry.isEdge(CGPoint(x: 100, y: windowHeight / 2), height: windowHeight))
-    }
-}
-
-@Test("Pointer-only edge pull snaps without a click and trackpad gestures have independent thresholds")
-@MainActor
-func glassEdgeMouseTracking() throws {
-    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 480, height: 500), styleMask: .borderless, backing: .buffered, defer: false)
-    let view = GlassEdgeCaptureView(frame: CGRect(x: 0, y: 0, width: 480, height: 500))
-    window.contentView = view
-    defer { view.stopMonitoring(); window.contentView = nil }
-    var revealedAt: CGFloat?
-    var pull: CGFloat = 0
-    var haptics = 0
-    view.onPull = { progress, _ in pull = progress }
-    view.onReveal = { revealedAt = $0 }
-    view.onSnapFeedback = { haptics += 1 }
-    func event(_ type: NSEvent.EventType, x: CGFloat, y: CGFloat) throws -> NSEvent {
-        try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 500 - y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
-    }
-    #expect(view.handle(try event(.mouseMoved, x: 80, y: 250)) != nil)
-    #expect(revealedAt == nil)
-    _ = view.handle(try event(.mouseMoved, x: 64, y: 250))
-    #expect(pull == 0.5)
-    _ = view.handle(try event(.mouseMoved, x: 110, y: 250))
-    #expect(pull == 0)
-    _ = view.handle(try event(.mouseMoved, x: 80, y: 250))
-    _ = view.handle(try event(.mouseMoved, x: 48, y: 250))
-    #expect(revealedAt == 250)
-    #expect(haptics == 1)
-    _ = view.handle(try event(.mouseMoved, x: 40, y: 250))
-    #expect(haptics == 1)
-    view.railOpen = true
-    view.railOpen = false
-    revealedAt = nil
-    #expect(view.handle(try event(.leftMouseDown, x: 80, y: 250)) != nil)
-    #expect(view.handle(try event(.leftMouseDragged, x: 20, y: 250)) != nil)
-    #expect(revealedAt == nil)
-    #expect(view.hitTest(CGPoint(x: 80, y: 250)) == nil)
-    let edge = CGPoint(x: 80, y: 250)
-    #expect(!view.handleScroll(at: edge, outwardDelta: 10, verticalDelta: 30, precise: true, phase: .began, momentum: false))
-    #expect(!view.handleScroll(at: edge, outwardDelta: 50, verticalDelta: 0, precise: false, phase: .began, momentum: false))
-    #expect(!view.handleScroll(at: CGPoint(x: 200, y: 250), outwardDelta: 50, verticalDelta: 0, precise: true, phase: .began, momentum: false))
-    #expect(view.handleScroll(at: edge, outwardDelta: 24, verticalDelta: 0, precise: true, phase: .began, momentum: false))
-    #expect(pull == 0.5)
-    #expect(view.handleScroll(at: edge, outwardDelta: 0, verticalDelta: 0, precise: true, phase: .ended, momentum: false))
-    #expect(pull == 0)
-    #expect(revealedAt == nil)
-    #expect(view.handleScroll(at: edge, outwardDelta: 48, verticalDelta: 0, precise: true, phase: .began, momentum: false))
-    #expect(revealedAt == 250)
-    #expect(haptics == 2)
-    #expect(!view.handleScroll(at: edge, outwardDelta: 100, verticalDelta: 0, precise: true, phase: .changed, momentum: true))
-    #expect(haptics == 2)
-    let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
-        charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-    var dismissed = false
-    view.onDismiss = { dismissed = true }
-    #expect(view.handle(escape) == nil)
-    #expect(dismissed)
-    #expect(view.handle(escape) != nil)
-    #expect(view.accessibilityPerformPress())
-    #expect(haptics == 3)
-}
-
 @Test("Automatic phone-topic reads cannot display a Keychain password prompt")
 func phoneTopicReadsAreNoninteractive() {
     #expect((NtfyTopicStore.readQuery()[kSecUseAuthenticationContext] as? LAContext)?.interactionNotAllowed == true)
@@ -224,10 +131,12 @@ func emptySnapshotStartsAtZero() {
     #expect(CodexUsageSnapshot.empty.lifetime.total == 0)
 }
 
-@Test("Only the ChatGPT and Codex desktop apps enable automatic monitoring")
+@Test("ChatGPT, Codex and T3 Code enable automatic monitoring")
 func desktopActivityGate() {
     #expect(SourceChangeMonitor.isSourceApplication(bundleIdentifier: "com.openai.codex"))
     #expect(SourceChangeMonitor.isSourceApplication(bundleIdentifier: "com.openai.chat"))
+    #expect(SourceChangeMonitor.isSourceApplication(bundleIdentifier: "com.t3tools.t3code"))
+    #expect(!SourceChangeMonitor.isSourceApplication(bundleIdentifier: "com.t3tools.t3code.helper"))
     #expect(!SourceChangeMonitor.isSourceApplication(bundleIdentifier: nil))
     #expect(!SourceChangeMonitor.isSourceApplication(bundleIdentifier: "com.codexusage.CodexUsageMonitor"))
 }
@@ -504,4 +413,137 @@ func sessionTimestampsMatchLegacyParser(value: String) throws {
     #expect(snapshot.currentSessionStartedAt == expected)
     #expect(snapshot.lastUpdated == expected)
     #expect(snapshot.lifetime.total == (expected == nil ? 0 : 1))
+}
+
+@Suite("Claude tracking and charts")
+struct ClaudeTrackingTests {
+    @Test("Claude project folders decode to their real folder name")
+    func projectNames() {
+        let existing: Set<String> = ["/Users", "/Users/me", "/Users/me/.t3", "/Users/me/.t3/projects",
+                                     "/Users/me/Developer", "/Users/me/Developer/apple-maps"]
+        let exists = { existing.contains($0) }
+        #expect(ClaudeUsageReader.projectName(encoded: "-Users-me-Developer-apple-maps", exists: exists) == "apple-maps")
+        #expect(ClaudeUsageReader.projectName(encoded: "-Users-me--t3-projects-swift-quiz", exists: exists) == "swift-quiz")
+        #expect(ClaudeUsageReader.projectName(encoded: "plain", exists: exists) == nil)
+    }
+
+    @Test("Claude model IDs read as product names")
+    func modelNames() {
+        #expect(ModelPricingCatalog.displayName(for: "claude-opus-5-5") == "Claude Opus 5.5")
+        #expect(ModelPricingCatalog.displayName(for: "claude-sonnet-4-5-20250929") == "Claude Sonnet 4.5")
+        #expect(ModelPricingCatalog.displayName(for: "gpt-5-codex") == "GPT 5 Codex")
+    }
+
+    @Test("Chart ranges keep a slot for every day")
+    func filledDays() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+        let end = try #require(calendar.date(byAdding: .day, value: 6, to: start))
+        let third = try #require(calendar.date(byAdding: .day, value: 2, to: start))
+        let points = AnalysisChartData.filled([AnalysisChartPoint(date: third, value: 5)], over: start...end, calendar: calendar)
+        #expect(points.count == 7)
+        #expect(points.map(\.value) == [0, 0, 5, 0, 0, 0, 0])
+    }
+
+    @Test("Claude transcripts become a Claude snapshot with session history")
+    func readsTranscript() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let projects = root.appendingPathComponent("projects/-tmp-demo")
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        let session = "11111111-2222-3333-4444-555555555555"
+        let now = Date()
+        let rows = (0..<3).map { index -> String in
+            let stamp = ISO8601DateFormatter().string(from: now.addingTimeInterval(Double(index - 3) * 30))
+            return #"{"type":"assistant","sessionId":"\#(session)","requestId":"r\#(index)","timestamp":"\#(stamp)","message":{"id":"m\#(index)","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":5,"cache_creation_input_tokens":0,"output_tokens":20}}}"#
+        }
+        try (rows.joined(separator: "\n") + "\n").write(to: projects.appendingPathComponent("\(session).jsonl"), atomically: true, encoding: .utf8)
+        let reader = ClaudeUsageReader(projectsDirectory: root.appendingPathComponent("projects"),
+                                       observationsDirectory: root.appendingPathComponent("obs"),
+                                       cacheURL: root.appendingPathComponent("cache.plist"))
+        let snapshot = reader.snapshotResult(now: now).snapshot
+        #expect(snapshot.provider == .claude)
+        #expect(snapshot.lifetime.total == 105)
+        let activity = try #require(snapshot.sessionActivity.first)
+        #expect(activity.usageHistory?.map(\.totalTokens) == [35, 70, 105])
+        #expect(activity.status(at: now) == "Working")
+    }
+
+    @Test("Claude cache writes are priced at the write rate")
+    func claudePricing() throws {
+        let pricing = try #require(ModelPricingCatalog.pricing(for: "claude-opus-5-5"))
+        // 1M fresh input, 1M cache write, 1M cache read, 1M output.
+        let usage = TokenUsage(input: 3_000_000, cachedInput: 1_000_000, output: 1_000_000,
+                               reasoningOutput: 0, total: 4_000_000, cacheCreationInput: 1_000_000)
+        #expect(abs(pricing.estimatedCost(for: usage) - (4 + 5 + 0.2 + 20)) < 0.0001)
+        #expect(ModelPricingCatalog.pricing(for: "gpt-6.2-sol") != nil)
+        #expect(ModelPricingCatalog.pricing(for: "claude-fable-5-2") != nil)
+    }
+
+    @Test("OpenCode assistant messages become an OpenCode snapshot")
+    func readsOpenCode() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".db")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var db: OpaquePointer?
+        #expect(sqlite3_open(url.path, &db) == SQLITE_OK)
+        let now = Date()
+        let millis = Int64(now.addingTimeInterval(-60).timeIntervalSince1970 * 1_000)
+        let sql = """
+            CREATE TABLE session (id TEXT, title TEXT, directory TEXT);
+            CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+            INSERT INTO session VALUES ('ses_1', 'Fix login', '/tmp/demo');
+            INSERT INTO message VALUES ('msg_1', 'ses_1', \(millis), '{"role":"user"}');
+            INSERT INTO message VALUES ('msg_2', 'ses_1', \(millis), '{"role":"assistant","modelID":"claude-sonnet-5-5","time":{"created":\(millis)},"tokens":{"input":100,"output":40,"reasoning":10,"cache":{"read":50,"write":0}}}');
+            INSERT INTO message VALUES ('msg_3', 'ses_1', \(millis), '{"role":"assistant","modelID":"gemma","tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}}');
+            """
+        #expect(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+        let snapshot = try #require(OpenCodeUsageReader(databaseURL: url).snapshot(now: now))
+        #expect(snapshot.provider == .opencode)
+        #expect(snapshot.lifetime.total == 200)
+        #expect(snapshot.sessionActivity.first?.displayTitle == "Fix login")
+        #expect(snapshot.estimatedCostUSD > 0)
+    }
+
+
+    @Test("Agents count as active only with usage in the last week")
+    func recentUse() {
+        let now = Date()
+        var snapshot = CodexUsageSnapshot.empty(for: .opencode)
+        #expect(!snapshot.isRecentlyUsed(now: now))
+        snapshot.lastUpdated = now.addingTimeInterval(-8 * 86_400)
+        #expect(!snapshot.isRecentlyUsed(now: now))
+        snapshot.lastUpdated = now.addingTimeInterval(-3600)
+        #expect(snapshot.isRecentlyUsed(now: now))
+    }
+
+    @Test("Widget settings saved before agent sources still decode as Codex")
+    func widgetSourceDecoding() throws {
+        var configuration = DesktopWidgetConfigurations.defaults().small
+        let legacy = try JSONEncoder().encode(configuration)
+        #expect(try JSONDecoder().decode(WidgetDisplayConfiguration.self, from: legacy).provider == .codex)
+        configuration.provider = .claude
+        let saved = try JSONDecoder().decode(WidgetDisplayConfiguration.self, from: JSONEncoder().encode(configuration))
+        #expect(saved.provider == .claude)
+    }
+
+    @Test("Agent widgets name their source")
+    func widgetEyebrow() {
+        var snapshot = CodexUsageSnapshot.empty(for: .claude)
+        snapshot.generatedAt = .now
+        let content = WidgetFamilySemanticBuilder.content(snapshot: snapshot,
+            configuration: DesktopWidgetConfigurations.defaults().medium)
+        #expect(content.eyebrow.hasPrefix("Claude Code · "))
+        var limitsFirst = DesktopWidgetConfigurations.defaults().medium
+        limitsFirst.family = .dashboard
+        limitsFirst.dashboardArrangement = .limitsFirst
+        let dashboard = WidgetFamilySemanticBuilder.content(snapshot: snapshot, configuration: limitsFirst)
+        #expect(!dashboard.heroLabel.contains("Weekly"))
+        #expect(!dashboard.secondaryValues.contains { $0.label == "Weekly left" })
+        let codex = WidgetFamilySemanticBuilder.content(snapshot: .empty,
+            configuration: DesktopWidgetConfigurations.defaults().medium)
+        #expect(!codex.eyebrow.contains("Codex ·"))
+    }
+
 }

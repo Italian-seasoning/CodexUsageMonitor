@@ -16,11 +16,13 @@
     </div>
   </header>
   <main class="legal-page">
-    <p class="release-note"><span></span> Privacy policy</p>
-    <h1>Your session history stays local.</h1>
+    <h1>Privacy policy</h1>
     <div class="legal-copy">
+      <p>Your session history stays local.</p>
       <h2>Data access</h2>
       <p>Runway reads local Codex session logs and, when installed, the local Headroom database. macOS asks for permission before the app reads another app’s protected data. If ChatGPT desktop or the Codex CLI is installed, the monitor also requests account daily usage, lifetime totals, and current limits through Codex's app-server.</p>
+      <p>Optional agent tracking reads local Claude Code and OpenCode activity. If you configure Claude Code’s status line to share allowance readings with Runway, the app can use those readings to forecast usage.</p>
+      <p>When T3 Code tracking is enabled, Runway reads session and turn identifiers, provider names, timestamps, completion status and token counts from T3’s local database. It uses these fields to match activity to enabled agents and avoid counting a session twice. T3 attribution and forecasts stay in memory. You can turn off T3 tracking in Settings.</p>
       <h2>Data collection</h2>
       <p>The app does not upload, sell, or share prompts, responses, local session history, model history, or Headroom statistics. It does not include analytics or advertising SDKs.</p>
       <h2>Storage</h2>

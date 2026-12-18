@@ -8,8 +8,6 @@ enum CodexWidgetKind {
 }
 
 enum WidgetDataBridge {
-    private static let productionWidgetBundleIdentifier = "com.codexusage.CodexUsageMonitor.widget3"
-
     static let homeDirectoryURL = getpwuid(getuid())
         .map { URL(fileURLWithPath: String(cString: $0.pointee.pw_dir), isDirectory: true) }
         ?? FileManager.default.homeDirectoryForCurrentUser
@@ -21,11 +19,14 @@ enum WidgetDataBridge {
         ))
     }
 
-    static var extensionDirectoryURL: URL {
-        migratingLegacyDirectory(at: dataDirectoryURL(
-            bundleIdentifier: widgetBundleIdentifier,
-            homeDirectory: homeDirectoryURL
-        ))
+    /// The main app's data folder, seen from either process. The widget's sandbox
+    /// has a read-only exception for it, so the widget can read fresh data even
+    /// when copying into the widget container is blocked by macOS.
+    static var appDirectoryURL: URL {
+        let identifier = Bundle.main.bundleIdentifier.map {
+            $0.hasSuffix(".widget3") ? String($0.dropLast(".widget3".count)) : $0
+        }
+        return dataDirectoryURL(bundleIdentifier: identifier, homeDirectory: homeDirectoryURL)
     }
 
     static func dataDirectoryURL(bundleIdentifier: String?, homeDirectory: URL) -> URL {
@@ -62,9 +63,20 @@ enum WidgetDataBridge {
         }
     }
 
-    @discardableResult
-    static func syncToWidgetExtension() -> Bool {
-        sync(from: currentDirectoryURL, to: extensionDirectoryURL)
+    private static let sharedFiles = ["snapshot.json", "claude-snapshot.json", "opencode-snapshot.json",
+                                      "desktop-widgets.json", "widget-appearance.json"]
+
+    static func hasReadableData(in directory: URL) -> Bool {
+        sharedFiles.contains { FileManager.default.isReadableFile(atPath: directory.appendingPathComponent($0).path) }
+    }
+
+    // Only the extension writes its container. The app publishes atomic files
+    // in its own support directory and asks WidgetKit for a new timeline.
+    static func refreshWidgetCache() {
+        if !sync(from: appDirectoryURL, to: currentDirectoryURL) {
+            Logger(subsystem: "com.codexusage.CodexUsageMonitor", category: "WidgetRefresh")
+                .error("Could not update widget cache. Using available snapshots.")
+        }
     }
 
     @discardableResult
@@ -73,21 +85,24 @@ enum WidgetDataBridge {
 
         do {
             let fileManager = FileManager.default
+            let files = try fileManager.contentsOfDirectory(atPath: currentDirectoryURL.path)
+            guard sharedFiles.contains(where: files.contains) else { return false }
             try fileManager.createDirectory(at: extensionDirectoryURL, withIntermediateDirectories: true)
 
-            for name in ["snapshot.json", "desktop-widgets.json", "widget-appearance.json"] {
+            for name in sharedFiles where files.contains(name) {
                 let source = currentDirectoryURL.appendingPathComponent(name)
-                guard fileManager.fileExists(atPath: source.path) else { continue }
                 try syncFile(from: source, to: extensionDirectoryURL.appendingPathComponent(name))
             }
 
             let sourceBackgrounds = currentDirectoryURL.appendingPathComponent("widget-backgrounds", isDirectory: true)
             let destinationBackgrounds = extensionDirectoryURL.appendingPathComponent("widget-backgrounds", isDirectory: true)
+            let images = files.contains("widget-backgrounds")
+                ? try fileManager.contentsOfDirectory(atPath: sourceBackgrounds.path) : []
             for size in CodexUsageWidgetSize.allCases {
                 let filename = "\(size.rawValue).jpg"
                 let source = sourceBackgrounds.appendingPathComponent(filename)
                 let destination = destinationBackgrounds.appendingPathComponent(filename)
-                guard fileManager.fileExists(atPath: source.path) else {
+                guard images.contains(filename) else {
                     if fileManager.fileExists(atPath: destination.path) {
                         try fileManager.removeItem(at: destination)
                     }
@@ -109,18 +124,6 @@ enum WidgetDataBridge {
         try data.write(to: destination, options: .atomic)
     }
 
-    private static var widgetBundleIdentifier: String {
-        guard let bundleIdentifier = Bundle.main.bundleIdentifier else {
-            return productionWidgetBundleIdentifier
-        }
-        if bundleIdentifier.hasSuffix(".widget3") {
-            return bundleIdentifier
-        }
-        if bundleIdentifier.hasSuffix(".debug") {
-            return "\(bundleIdentifier).widget3"
-        }
-        return productionWidgetBundleIdentifier
-    }
 }
 
 enum CodexWidgetFamily: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -154,6 +157,7 @@ enum DashboardArrangement: String, Codable, CaseIterable, Identifiable, Sendable
 enum WidgetPresetMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case rain
     case autumn
+    case christmas
     case summer
     case classicRed
     case darkGlass
@@ -172,6 +176,7 @@ enum WidgetPresetMode: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .rain: (.nativeGlass, .rain)
         case .autumn: (.nativeGlass, .autumn)
+        case .christmas: (.nativeGlass, .christmas)
         case .summer: (.precisionInstrument, .crimson)
         case .classicRed: (.precisionInstrument, .classicRed)
         case .darkGlass: (.nativeGlass, .darkGlass)
@@ -228,6 +233,13 @@ struct WidgetDisplayConfiguration: Codable, Equatable, Sendable {
     var period: UsagePeriod
     var dashboardArrangement: DashboardArrangement
     var background: WidgetBackgroundMode? = nil
+    /// nil means Codex, so configurations saved before Claude and OpenCode support still decode.
+    var source: UsageProvider? = nil
+
+    var provider: UsageProvider {
+        get { source ?? .codex }
+        set { source = newValue == .codex ? nil : newValue }
+    }
 
     var backgroundMode: WidgetBackgroundMode {
         get { background ?? .styled }
@@ -311,8 +323,12 @@ enum DesktopWidgetConfigurationsStore {
         .appendingPathComponent("desktop-widgets.json")
 
     static func load() -> DesktopWidgetConfigurations {
-        guard let data = try? Data(contentsOf: url),
-              let configurations = try? JSONDecoder().decode(DesktopWidgetConfigurations.self, from: data)
+        let appURL = WidgetDataBridge.appDirectoryURL.appendingPathComponent(url.lastPathComponent)
+        let candidates = appURL == url ? [url] : [appURL, url]
+        guard let configurations = candidates.lazy.compactMap({ candidate -> DesktopWidgetConfigurations? in
+            guard let data = try? Data(contentsOf: candidate) else { return nil }
+            return try? JSONDecoder().decode(DesktopWidgetConfigurations.self, from: data)
+        }).first
         else {
             logger.error("Could not load desktop widget configuration")
             return .defaults(appearance: WidgetAppearanceSelectionStore.load())
