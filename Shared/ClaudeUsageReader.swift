@@ -89,7 +89,7 @@ struct ClaudeUsageReader {
             // visiting the suffix. A previous oversized entry must not freeze
             // subsequent usage in a long-running T3 or Claude session.
             var canAppend = previous?.readProgress.endedWithNewline == true
-                && (previous?.readProgress.bytesRead ?? 0) < stat.size
+                && (previous?.readProgress.bytesRead ?? 0) <= stat.size
                 && previous?.readProgress.identity == stat.identity
             do {
                 var parsed: (progress: JSONLFileReader.ReadProgress, samples: [UsageRecord], pending: Bool,
@@ -941,13 +941,17 @@ private extension ClaudeUsageReader {
     static func jsonDate(_ raw: Any?) -> Date? {
         if let value = number(raw), value.isFinite, value >= 0 { return Date(timeIntervalSince1970: value) }
         guard let value = raw as? String else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: value) { return date }
-        let regular = ISO8601DateFormatter()
-        regular.formatOptions = [.withInternetDateTime]
-        return regular.date(from: value)
+        return fractionalDateFormatter.date(from: value) ?? regularDateFormatter.date(from: value)
     }
+
+    // Built once: creating a formatter per transcript row dominated a full read.
+    nonisolated(unsafe) private static let fractionalDateFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    nonisolated(unsafe) private static let regularDateFormatter = ISO8601DateFormatter()
 
     static func count(_ raw: Any?) -> Int? {
         guard let number = raw as? NSNumber,

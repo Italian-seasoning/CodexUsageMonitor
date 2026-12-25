@@ -205,4 +205,51 @@ extension ForecastTests {
         #expect(reread.snapshot.lifetime.total == 45)
         #expect(reread.snapshot.sourceCoverage?.isPartial == false)
     }
+
+    @Test("A new device number after a restart, or a touched log, does not leave a Claude log stuck being re-read")
+    func claudeCacheSurvivesDeviceAndTimestampChanges() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let projects = dir.appendingPathComponent("projects")
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        let session = UUID().uuidString.lowercased()
+        let file = projects.appendingPathComponent(session + ".jsonl")
+        let cache = dir.appendingPathComponent("cache.json")
+        let reader = ClaudeUsageReader(projectsDirectory: projects, observationsDirectory: dir.appendingPathComponent("obs"),
+                                       cacheURL: cache)
+        func entry(_ i: Int) -> String {
+            let stamp = ISO8601DateFormatter().string(from: now.addingTimeInterval(-60))
+            return #"{"type":"assistant","sessionId":"\#(session)","requestId":"r\#(i)","timestamp":"\#(stamp)","message":{"id":"m\#(i)","model":"claude-opus-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}}"# + "\n"
+        }
+        func cachedFile() throws -> [String: Any] {
+            let root = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: cache)) as? [String: Any])
+            return try #require((root["files"] as? [String: [String: Any]])?.values.first)
+        }
+        // The bad row keeps the file permanently "pending", as oversized rows do.
+        try Data((entry(1) + "not json\n").utf8).write(to: file)
+        _ = reader.snapshotResult(now: now)
+
+        var root = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: cache)) as? [String: Any])
+        var files = try #require(root["files"] as? [String: [String: Any]])
+        for key in files.keys {
+            var progress = try #require(files[key]?["readProgress"] as? [String: Any])
+            var identity = try #require(progress["identity"] as? [String: Any])
+            identity["device"] = 1
+            progress["identity"] = identity
+            files[key]?["readProgress"] = progress
+        }
+        root["files"] = files
+        try JSONSerialization.data(withJSONObject: root).write(to: cache)
+
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(entry(2).utf8))
+        try handle.close()
+        #expect(reader.snapshotResult(now: now).snapshot.lifetime.total == 20)
+
+        let touched = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: touched], ofItemAtPath: file.path)
+        _ = reader.snapshotResult(now: now)
+        #expect(try cachedFile()["modifiedSeconds"] as? Int == 1_700_000_000)
+    }
 }

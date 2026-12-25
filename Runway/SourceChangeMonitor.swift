@@ -18,6 +18,7 @@ final class SourceChangeMonitor {
     private var stream: FSEventStreamRef?
     private var debounceWorkItem: DispatchWorkItem?
     private var isRefreshing = false
+    private var delay: TimeInterval = 1
     private var refreshPending = false
     private let watchedPaths: [String]
     private let matches: (String) -> Bool
@@ -52,6 +53,8 @@ final class SourceChangeMonitor {
             self.matches = { $0 == root || $0.hasPrefix(root + "/") }
         }
         self.refresh = refresh ?? { _ = await Task.detached(priority: .utility) { AgentSnapshotRefresh.run(provider) }.value }
+        // Agents append after every step and each pass re-hashes large logs.
+        if refresh == nil { delay = 15 }
     }
 
     /// Ignore shared-memory locks touched by our own reads. T3 changes only
@@ -133,7 +136,7 @@ final class SourceChangeMonitor {
             }
         }
         debounceWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: workItem)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
     }
 
     private func handleEvents(count: Int, paths: UnsafeMutableRawPointer) {
