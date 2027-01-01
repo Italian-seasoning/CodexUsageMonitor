@@ -58,6 +58,24 @@ struct OpenAIUsageTests {
         #expect(await server.queriesValid)
     }
 
+    @Test("Extended downtime backfills every missed day and replaces the old partial day")
+    func backfillsAfterDowntime() async throws {
+        let server = UsageServer()
+        let first = today.addingTimeInterval(-30 * 86_400)
+        let last = today.addingTimeInterval(-20 * 86_400)
+        let rows = (0...10).map { index in
+            OpenAIUsageDay(date: first.addingTimeInterval(Double(index) * 86_400), input: index == 10 ? 999 : 10)
+        }
+        let cached = OpenAIUsageSnapshot(historyStart: first, observedAt: last.addingTimeInterval(1000), days: rows)
+        #expect(cached.isValid)
+        let report = try await OpenAIUsageClient(transport: { try await server.respond($0) })
+            .fetch(key: "fixture", previous: cached, now: now)
+        #expect(report.isValid)
+        #expect(report.days.count == 31)
+        #expect(report.totals().total == 10 * 10 + 21 * 135)
+        #expect(report.days.first(where: { $0.date == last })?.total == 135)
+    }
+
     @Test("Failed or incomplete responses never produce a partial successful report",
           arguments: [UsageServer.Failure.unauthorized, .rateLimited, .missingDay, .duplicateDay,
                       .repeatedCursor, .negativeCount, .missingOutput])

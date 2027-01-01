@@ -172,7 +172,11 @@ struct OpenAIUsageClient: Sendable {
     func fetch(key: String, previous: OpenAIUsageSnapshot? = nil, now: Date = .now) async throws -> OpenAIUsageSnapshot {
         let today = Self.utc.startOfDay(for: now)
         let recentStart = today.addingTimeInterval(-7 * 86_400)
-        let start = previous.map { max($0.historyStart, recentStart) } ?? Self.historyStart
+        let start = previous.map {
+            // Catch up every unobserved day, including the partially observed
+            // final day of the old report, after an extended offline period.
+            max($0.historyStart, min(recentStart, Self.utc.startOfDay(for: $0.observedAt)))
+        } ?? Self.historyStart
         let end = Int(now.timeIntervalSince1970)
         guard start < now else { throw OpenAIUsageError.invalidResponse }
         var combined: [Date: OpenAIUsageDay] = [:]
@@ -241,6 +245,7 @@ struct OpenAIUsageClient: Sendable {
         // Validate the full sum before publishing it.
         var total = OpenAIUsageDay(date: start)
         for day in snapshot.days { try total.add(day) }
+        guard snapshot.isValid else { throw OpenAIUsageError.invalidResponse }
         return snapshot
     }
 }
