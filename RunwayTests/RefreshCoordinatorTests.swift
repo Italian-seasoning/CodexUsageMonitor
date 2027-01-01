@@ -1,4 +1,5 @@
 import Foundation
+import CoreServices
 import Testing
 @testable import Runway
 
@@ -30,7 +31,7 @@ struct RefreshCoordinatorTests {
         try FileManager.default.createDirectory(at: codex.appendingPathComponent("sessions"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         var refreshes = 0
-        let monitor = SourceChangeMonitor(home: home, headroomDirectory: home.appendingPathComponent("headroom")) {
+        let monitor = SourceChangeMonitor(home: home, headroomDirectory: home.appendingPathComponent("headroom"), debounceInterval: 1) {
             refreshes += 1
         }
         monitor.start()
@@ -96,24 +97,25 @@ struct RefreshCoordinatorTests {
         #expect(SnapshotRefresh.hasSemanticChanges(candidate, from: previous))
     }
 
-    @Test("Closed desktop apps prevent every automatic refresh while manual refresh stays available")
+    @Test("Closed desktop apps allow event-driven CLI usage without lifecycle polling")
     func closedDesktopAppsAreIdle() async {
         let calls = CallRecorder()
         let coordinator = RefreshCoordinator(isSourceAppRunning: { false }) { trigger, force in
             await calls.record(trigger: trigger, force: force)
             return RefreshResult(outcome: .updated, snapshot: nil, message: "updated")
         }
-        for trigger: RefreshTrigger in [.foreground, .sourceChange, .fallbackTimer, .backgroundAgent, .wake] {
+        for trigger: RefreshTrigger in [.foreground, .fallbackTimer, .backgroundAgent, .wake] {
             let result = await coordinator.refresh(trigger: trigger)
             #expect(result.outcome == .unchanged)
         }
         #expect(await calls.count == 0)
+        _ = await coordinator.refresh(trigger: .sourceChange)
         _ = await coordinator.refresh(trigger: .launch)
         _ = await coordinator.refresh(trigger: .manual)
-        #expect(await calls.values.map(\.trigger) == [.launch, .manual])
+        #expect(await calls.values.map(\.trigger) == [.sourceChange, .launch, .manual])
     }
 
-    @Test("Queued source events recheck desktop presence before collecting data")
+    @Test("Queued CLI source events are collected even after the desktop app closes")
     func queuedRefreshRechecksPresence() async {
         let calls = CallRecorder()
         let coordinator = RefreshCoordinator(isSourceAppRunning: { await calls.count == 0 }) { trigger, force in
@@ -125,10 +127,10 @@ struct RefreshCoordinatorTests {
         while await calls.count == 0 { await Task.yield() }
         let result = await coordinator.refreshAfterSourceChange()
         _ = await foreground
-        #expect(result.outcome == .unchanged)
-        #expect(await calls.count == 1)
-        _ = await coordinator.refresh(trigger: .manual)
+        #expect(result.outcome == .updated)
         #expect(await calls.count == 2)
+        _ = await coordinator.refresh(trigger: .manual)
+        #expect(await calls.count == 3)
     }
 
     @Test("ISO account dates stay Gregorian in the user's time zone", arguments: [Calendar.Identifier.buddhist, .japanese])
@@ -224,11 +226,25 @@ struct RefreshCoordinatorTests {
     func accountPollingBudget() {
         let now = Date()
         #expect(!SnapshotRefresh.shouldReadAccount(lastAttempt: now.addingTimeInterval(-15), trigger: .sourceChange, now: now))
-        #expect(SnapshotRefresh.shouldReadAccount(lastAttempt: now.addingTimeInterval(-60), trigger: .fallbackTimer, now: now))
+        #expect(!SnapshotRefresh.shouldReadAccount(lastAttempt: now.addingTimeInterval(-3600), trigger: .fallbackTimer, now: now))
         #expect(SnapshotRefresh.shouldReadAccount(lastAttempt: now, trigger: .manual, now: now))
         #expect(!SnapshotRefresh.shouldReadAccount(lastAttempt: now, trigger: .wake, now: now))
         #expect(!SnapshotRefresh.shouldReadAccount(lastAttempt: now, trigger: .launch, now: now))
-        #expect(SnapshotRefresh.shouldReadAccount(lastAttempt: now.addingTimeInterval(3600), trigger: .backgroundAgent, now: now))
+        #expect(!SnapshotRefresh.shouldReadAccount(lastAttempt: nil, trigger: .sourceChange, now: now))
+        #expect(!SnapshotRefresh.shouldReadAccount(lastAttempt: now.addingTimeInterval(-899), trigger: .foreground, now: now))
+        #expect(SnapshotRefresh.shouldReadAccount(lastAttempt: now.addingTimeInterval(-900), trigger: .foreground, now: now))
+        #expect(SnapshotRefresh.shouldReadAccount(lastAttempt: now.addingTimeInterval(3600), trigger: .wake, now: now))
+    }
+
+    @Test("Metadata and shared-memory touches do not trigger source reads")
+    func sourceEventFiltering() {
+        #expect(!SourceChangeMonitor.changesContents(UInt32(kFSEventStreamEventFlagItemInodeMetaMod)))
+        #expect(!SourceChangeMonitor.changesContents(UInt32(kFSEventStreamEventFlagItemFinderInfoMod)))
+        for flag in [kFSEventStreamEventFlagItemModified, kFSEventStreamEventFlagItemCreated,
+                     kFSEventStreamEventFlagItemRemoved, kFSEventStreamEventFlagItemRenamed,
+                     kFSEventStreamEventFlagMustScanSubDirs] {
+            #expect(SourceChangeMonitor.changesContents(UInt32(flag)))
+        }
     }
 
     @Test("Missing local logs keep cached account usage only between account reads")

@@ -15,7 +15,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var wakeObserver: NSObjectProtocol?
     private var dataAccessObserver: NSObjectProtocol?
     private var claudeObserver: NSObjectProtocol?
-    private var accountTimer: Timer?
     private let sourceChangeMonitor = SourceChangeMonitor()
     private let agentMonitors = [SourceChangeMonitor(agent: .claude), SourceChangeMonitor(agent: .opencode)]
     private var activationScheduled = false
@@ -57,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                       SourceChangeMonitor.isSourceApplication(bundleIdentifier: app.bundleIdentifier) else { return }
                 self?.updateSourceMonitoring()
+                if !app.isTerminated { self?.requestRefresh(.foreground) }
             }
         }
         dataAccessObserver = NotificationCenter.default.addObserver(
@@ -86,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        accountTimer?.invalidate()
+        OpenAIUsageModel.shared.stopAutomaticRefresh()
         sourceChangeMonitor.stop()
         agentMonitors.forEach { $0.stop() }
         if let compactObserver { NotificationCenter.default.removeObserver(compactObserver) }
@@ -123,21 +123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func updateSourceMonitoring() {
-        if OnboardingStateStore.hasCurrentCodexDataAccess() && SourceChangeMonitor.isSourceAppRunning {
+        if OnboardingStateStore.hasCurrentCodexDataAccess() {
             sourceChangeMonitor.start()
-            // Account usage and resets can change without a local session write.
-            if accountTimer == nil {
-                let timer = Timer(timeInterval: 90, repeats: true) { _ in
-                    Task { _ = await RefreshCoordinator.shared.refresh(trigger: .fallbackTimer) }
-                }
-                timer.tolerance = 10
-                RunLoop.main.add(timer, forMode: .common)
-                accountTimer = timer
-            }
-            requestRefresh(.launch)
         } else {
-            accountTimer?.invalidate()
-            accountTimer = nil
             sourceChangeMonitor.stop()
         }
     }
@@ -145,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func requestRefresh(_ trigger: RefreshTrigger) {
         Task { _ = await RefreshCoordinator.shared.refresh(trigger: trigger) }
         AgentSnapshotRefresh.runAll()
+        Task { await OpenAIUsageModel.shared.refresh() }
     }
 
     private func updateAgentMonitoring() {

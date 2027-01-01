@@ -169,7 +169,7 @@ struct OverviewUsage {
 }
 
 enum OverviewScope: String {
-    case usage, forecast
+    case usage, forecast, api
 }
 
 struct OverviewView: View {
@@ -190,6 +190,7 @@ struct OverviewView: View {
                 Picker("Overview", selection: $scope) {
                     Text("Usage").tag(OverviewScope.usage)
                     Text("Forecast").tag(OverviewScope.forecast)
+                    Text("OpenAI API").tag(OverviewScope.api)
                 }
                 .pickerStyle(.segmented).labelsHidden().controlSize(.regular)
                 if t3.status == .connected {
@@ -213,7 +214,9 @@ struct OverviewView: View {
                 .padding(.horizontal, AppSpacing.md)
                 .help("Swipe horizontally with two fingers to change agents")
             }
-            if scope == .forecast {
+            if scope == .api {
+                OpenAIUsageView()
+            } else if scope == .forecast {
                 ForecastView(snapshots: snapshots, t3: t3, refresh: refresh, t3Only: t3Only, agent: agent)
             } else {
                 dashboard.id(t3Only)

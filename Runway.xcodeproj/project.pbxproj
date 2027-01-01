@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		100000000000000000000170 /* OpenAIUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000070 /* OpenAIUsage.swift */; };
+		100000000000000000000171 /* OpenAIUsageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000071 /* OpenAIUsageTests.swift */; };
 		100000000000000000000101 /* RunwayApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000001 /* RunwayApp.swift */; };
 		100000000000000000000102 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000002 /* ContentView.swift */; };
 		1000000000000000000009F1 /* ClaudeUsageReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1000000000000000000009F0 /* ClaudeUsageReader.swift */; };
@@ -87,6 +89,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		100000000000000000000070 /* OpenAIUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAIUsage.swift; sourceTree = "<group>"; };
+		100000000000000000000071 /* OpenAIUsageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAIUsageTests.swift; sourceTree = "<group>"; };
 		100000000000000000000001 /* RunwayApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunwayApp.swift; sourceTree = "<group>"; };
 		100000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		1000000000000000000009F0 /* ClaudeUsageReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeUsageReader.swift; sourceTree = "<group>"; };
@@ -218,6 +222,7 @@
 				100000000000000000000067 /* ForecastView.swift */,
 				100000000000000000000066 /* AllowanceForecast.swift */,
 				100000000000000000000065 /* T3UsageReader.swift */,
+				100000000000000000000070 /* OpenAIUsage.swift */,
 				100000000000000000000061 /* FloatingSidebar.swift */,
 				100000000000000000000014 /* AppUpdater.swift */,
 				100000000000000000000015 /* Info.plist */,
@@ -269,6 +274,7 @@
 				100000000000000000000023 /* RunwayTests.swift */,
 				100000000000000000000063 /* WorkspaceTests.swift */,
 				100000000000000000000069 /* T3UsageTests.swift */,
+				100000000000000000000071 /* OpenAIUsageTests.swift */,
 				100000000000000000000068 /* ForecastTests.swift */,
 				100000000000000000000050 /* SnapshotRefreshRepairTests.swift */,
 				100000000000000000000051 /* UsageCoverageRepairTests.swift */,
@@ -441,6 +447,7 @@
 				100000000000000000000167 /* ForecastView.swift in Sources */,
 				100000000000000000000166 /* AllowanceForecast.swift in Sources */,
 				100000000000000000000165 /* T3UsageReader.swift in Sources */,
+				100000000000000000000170 /* OpenAIUsage.swift in Sources */,
 				100000000000000000000161 /* FloatingSidebar.swift in Sources */,
 				100000000000000000000112 /* AppUpdater.swift in Sources */,
 			);
@@ -469,6 +476,7 @@
 				100000000000000000000121 /* RunwayTests.swift in Sources */,
 				100000000000000000000163 /* WorkspaceTests.swift in Sources */,
 				100000000000000000000169 /* T3UsageTests.swift in Sources */,
+				100000000000000000000171 /* OpenAIUsageTests.swift in Sources */,
 				100000000000000000000168 /* ForecastTests.swift in Sources */,
 				100000000000000000000150 /* SnapshotRefreshRepairTests.swift in Sources */,
 				100000000000000000000151 /* UsageCoverageRepairTests.swift in Sources */,

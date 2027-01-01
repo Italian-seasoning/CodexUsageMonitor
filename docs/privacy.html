@@ -24,11 +24,14 @@
       <p>Optional agent tracking reads local Claude Code and OpenCode activity. If you configure Claude Code’s status line to share allowance readings with Runway, the app can use those readings to forecast usage.</p>
       <p>When T3 Code tracking is enabled, Runway reads session and turn identifiers, provider names, timestamps, completion status and token counts from T3’s local database. It uses these fields to match activity to enabled agents and avoid counting a session twice. T3 attribution and forecasts stay in memory. You can turn off T3 tracking in Settings.</p>
       <h2>Data collection</h2>
-      <p>The app does not upload, sell, or share prompts, responses, local session history, model history, or Headroom statistics. It does not include analytics or advertising SDKs.</p>
+      <p>The app does not upload, sell, or share prompts, responses, local session history, model history, or Headroom statistics. It does not proxy or change requests from other applications. It does not include analytics or advertising SDKs.</p>
       <h2>Storage</h2>
       <p>Usage snapshots and widget settings are stored locally in Application Support. Removing the app and its local support data removes this cached history.</p>
+      <p>Optional OpenAI API tracking stores its Admin API key in macOS Keychain and daily organization usage aggregates in Application Support. Disconnecting in Runway removes its saved key and API usage cache.</p>
+
       <h2>Network access</h2>
       <p>Codex's app-server may contact OpenAI using your existing sign-in to return account usage and limits. The monitor does not send local session logs or Headroom data through that request. Sparkle connects to GitHub Releases to check for app updates. Update archives are verified with an EdDSA signature before installation. No Codex usage data is included in update requests.</p>
+      <p>If you connect an OpenAI Admin API key, Runway uses it only to read organization usage from api.openai.com. These requests include the requested time range and pagination cursors, never local sessions or conversation content. Organization totals are kept separate from local coding usage. While connected and Runway is open, automatic read-only usage requests run every 15 minutes. They do not make model calls or launch Codex helpers.</p>
       <h2>Contact</h2>
       <p>Questions and issues can be filed in the project’s <a href="https://github.com/Italian-seasoning/CodexUsageMonitor/issues">GitHub issue tracker</a>.</p>
       <p class="legal-date">Effective July 11, 2026</p>

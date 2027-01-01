@@ -18,7 +18,7 @@ final class SourceChangeMonitor {
     private var stream: FSEventStreamRef?
     private var debounceWorkItem: DispatchWorkItem?
     private var isRefreshing = false
-    private var delay: TimeInterval = 1
+    private var delay: TimeInterval
     private var refreshPending = false
     private let watchedPaths: [String]
     private let matches: (String) -> Bool
@@ -26,6 +26,7 @@ final class SourceChangeMonitor {
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
          headroomDirectory: URL = HeadroomSavingsCollector().ledgerURL.deletingLastPathComponent(),
+         debounceInterval: TimeInterval = 15,
          refresh: @escaping @MainActor () async -> Void = { _ = await RefreshCoordinator.shared.refreshAfterSourceChange() }) {
         let codex = Self.canonicalDirectory(home.appendingPathComponent(".codex")).path
         let headroom = Self.canonicalDirectory(headroomDirectory).path
@@ -36,6 +37,7 @@ final class SourceChangeMonitor {
                 || roots.contains(where: { path == $0 || path.hasPrefix($0 + "/") })
         }
         self.refresh = refresh
+        self.delay = debounceInterval
     }
 
     /// Watches another agent's local history; runs independently of the Codex app being open.
@@ -49,22 +51,24 @@ final class SourceChangeMonitor {
             self.matches = { $0 == root || $0.hasPrefix(root + "/")
                 || $0 == observations || $0.hasPrefix(observations + "/") }
         } else {
+            let database = root + "/" + OpenCodeUsageReader().databaseURL.lastPathComponent
             self.watchedPaths = [root]
-            self.matches = { $0 == root || $0.hasPrefix(root + "/") }
+            self.matches = { $0 == database || $0 == database + "-wal" }
         }
         self.refresh = refresh ?? { _ = await Task.detached(priority: .utility) { AgentSnapshotRefresh.run(provider) }.value }
         // Agents append after every step and each pass re-hashes large logs.
-        if refresh == nil { delay = 15 }
+        delay = 30
     }
 
     /// Ignore shared-memory locks touched by our own reads. T3 changes only
     /// refresh the local attribution, never the Codex account connection.
-    init(t3Database: URL, refresh: @escaping @MainActor () async -> Void) {
+    init(t3Database: URL, debounceInterval: TimeInterval = 15, refresh: @escaping @MainActor () async -> Void) {
         let root = Self.canonicalDirectory(t3Database.deletingLastPathComponent())
         let file = root.appendingPathComponent(t3Database.lastPathComponent).path
         self.watchedPaths = [root.path]
         self.matches = { $0 == file || $0 == file + "-wal" }
         self.refresh = refresh
+        self.delay = debounceInterval
     }
 
     func start() {
@@ -81,12 +85,12 @@ final class SourceChangeMonitor {
         )
         guard let stream = FSEventStreamCreate(
             kCFAllocatorDefault,
-            { _, info, count, paths, _, _ in
+            { _, info, count, paths, flags, _ in
                 guard let info else { return }
                 Unmanaged<SourceChangeMonitor>
                     .fromOpaque(info)
                     .takeUnretainedValue()
-                    .handleEvents(count: count, paths: paths)
+                    .handleEvents(count: count, paths: paths, flags: flags)
             },
             &context,
             paths as CFArray,
@@ -139,11 +143,23 @@ final class SourceChangeMonitor {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
     }
 
-    private func handleEvents(count: Int, paths: UnsafeMutableRawPointer) {
+    static func changesContents(_ flags: FSEventStreamEventFlags) -> Bool {
+        let changes = kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved
+            | kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemModified
+        return flags & UInt32(changes) != 0 || requiresRescan(flags)
+    }
+
+    private static func requiresRescan(_ flags: FSEventStreamEventFlags) -> Bool {
+        let lost = kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped
+            | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagRootChanged
+        return flags & UInt32(lost) != 0
+    }
+
+    private func handleEvents(count: Int, paths: UnsafeMutableRawPointer, flags: UnsafePointer<FSEventStreamEventFlags>) {
         let paths = paths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
         for index in 0..<count {
             let path = String(cString: paths[index])
-            if matches(path) {
+            if Self.requiresRescan(flags[index]) || (Self.changesContents(flags[index]) && matches(path)) {
                 scheduleRefresh()
                 return
             }
