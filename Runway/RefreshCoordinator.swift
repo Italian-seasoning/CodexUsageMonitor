@@ -50,8 +50,9 @@ actor RefreshCoordinator {
         return result
     }) {
         self.engine = { trigger, force in
-            // Manual and launch refreshes always run; launch happens once per app start.
-            if trigger != .manual && trigger != .launch {
+            // Local source events include CLI activity with no desktop app.
+            // Lifecycle refreshes still require a desktop app to avoid idle work.
+            if trigger != .manual && trigger != .launch && trigger != .sourceChange {
                 guard await isSourceAppRunning() else {
                     return RefreshResult(outcome: .unchanged, snapshot: nil,
                         message: "Automatic refresh is paused while ChatGPT, Codex and T3 Code are closed.")

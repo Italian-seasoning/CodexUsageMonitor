@@ -240,7 +240,7 @@ extension T3UsageTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         var calls = 0
-        let monitor = SourceChangeMonitor(t3Database: root.appendingPathComponent("statev2.sqlite")) { calls += 1 }
+        let monitor = SourceChangeMonitor(t3Database: root.appendingPathComponent("statev2.sqlite"), debounceInterval: 1) { calls += 1 }
         monitor.start()
         defer { monitor.stop() }
         try Data([1]).write(to: root.appendingPathComponent("statev2.sqlite-shm"))

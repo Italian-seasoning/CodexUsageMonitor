@@ -226,8 +226,11 @@ enum SnapshotRefresh {
     }
 
     static func shouldReadAccount(lastAttempt: Date?, trigger: RefreshTrigger, now: Date) -> Bool {
-        trigger == .manual
-            || lastAttempt.map { $0 > now || now.timeIntervalSince($0) >= 60 } != false
+        if trigger == .manual { return true }
+        // Local writes must never launch an account helper. Read on lifecycle
+        // actions with a budget shared by successes and failures instead.
+        guard [.launch, .foreground, .wake].contains(trigger) else { return false }
+        return lastAttempt.map { $0 > now || now.timeIntervalSince($0) >= 15 * 60 } != false
     }
 
     static func accountAvailableWhenLocalMissing(fetched: Int?, cached: Int?, attempted: Bool) -> Bool {
@@ -536,6 +539,13 @@ enum AgentSnapshotRefresh {
         defer { lock.release() }
         return autoreleasepool {
             let previous = CodexUsageSnapshotStore.load(provider: provider)
+            let fingerprint = sourceFingerprint(provider)
+            let fingerprintURL = CodexUsageSnapshotStore.refreshLockURL(for: provider)
+                .deletingPathExtension().appendingPathExtension("fingerprint")
+            let priorFingerprint = try? String(contentsOf: fingerprintURL, encoding: .utf8)
+            if !force, let previous, previous.sourceReadPending != true,
+               let generated = previous.generatedAt, Calendar.current.isDateInToday(generated),
+               let fingerprint, fingerprint == priorFingerprint { return false }
             var candidate: CodexUsageSnapshot
             if provider == .opencode {
                 guard let snapshot = OpenCodeUsageReader().snapshot() else { return false }
@@ -553,15 +563,39 @@ enum AgentSnapshotRefresh {
             }
             guard candidate.hasUsage else { return false }
             candidate.sourceProvider = provider
-            guard SnapshotRefresh.hasSemanticChanges(candidate, from: previous) else { return false }
+            let changed = SnapshotRefresh.hasSemanticChanges(candidate, from: previous)
+            // Commit the fingerprint only after a stable read. Incomplete reads
+            // must be retried even when filesystem metadata is unchanged.
+            let stable = candidate.sourceReadPending != true && fingerprint != nil
+                && fingerprint == sourceFingerprint(provider)
+            if !changed {
+                if stable { try? fingerprint?.write(to: fingerprintURL, atomically: true, encoding: .utf8) }
+                return false
+            }
             candidate.generatedAt = Date()
             guard CodexUsageSnapshotStore.save(candidate, provider: provider) else { return false }
+            if stable { try? fingerprint?.write(to: fingerprintURL, atomically: true, encoding: .utf8) }
             reloadWidgetsIfShowing(provider)
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: .codexUsageSnapshotDidChange, object: nil)
             }
             return true
         }
+    }
+
+    static func sourceFingerprint(_ provider: UsageProvider) -> String? {
+        let zone = Calendar.current.timeZone.identifier
+        if provider == .claude { return zone + "|" + ClaudeUsageReader().sourceFingerprint() }
+        guard provider == .opencode else { return nil }
+        let database = OpenCodeUsageReader().databaseURL
+        // SQLite readers touch -shm themselves; only the database and WAL
+        // describe new data. Check both to notice WAL checkpoint/truncation.
+        let parts = [database, URL(fileURLWithPath: database.path + "-wal")].map { url -> String in
+            var metadata = stat()
+            guard stat(url.path, &metadata) == 0 else { return "missing" }
+            return "\(metadata.st_ino):\(metadata.st_size):\(metadata.st_mtimespec.tv_sec):\(metadata.st_mtimespec.tv_nsec):\(metadata.st_ctimespec.tv_sec):\(metadata.st_ctimespec.tv_nsec)"
+        }
+        return zone + "|" + parts.joined(separator: "|")
     }
 
     private static let reloadLock = NSLock()

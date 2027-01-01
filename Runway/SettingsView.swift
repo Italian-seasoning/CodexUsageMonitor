@@ -90,6 +90,7 @@ struct SettingsView: View {
                 }
                 .font(.system(size: AppTypeScale.caption, weight: .medium))
                 .padding(.horizontal, AppSpacing.xxs)
+                InspectorSection(title: "OpenAI API") { OpenAIUsageConnectionView() }
                 DisclosureGroup("Setup and updates") {
                     VStack(spacing: AppSpacing.sm) {
                         HStack {

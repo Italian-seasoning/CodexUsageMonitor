@@ -21,6 +21,9 @@ enum JSONLFileReader {
     struct SourceIdentity: Codable, Equatable, Sendable {
         var device: UInt64
         var inode: UInt64
+
+        // macOS can renumber devices on restart; cached prefixes are still checked by digest.
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.inode == rhs.inode }
     }
 
     struct ReadProgress: Codable, Equatable, Sendable {

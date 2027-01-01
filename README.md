@@ -95,11 +95,14 @@ are available in the release downloads. The native macOS app retains the full wi
 - Headroom tokens saved, savings rate, and estimated cost avoided
 - Live account five-hour and weekly Codex limits, reset times, pace, and local seven-day history
 - A native menu bar meter with percentage, meter, and reset-time modes
-- Event-driven usage updates while Runway is open alongside ChatGPT, Codex or T3 Code; cached widgets remain readable after you quit
+- Event-driven local usage updates while Runway is open, including CLI activity; cached widgets remain readable after you quit
 - Independent settings for small, medium, and large widgets
 
-While a supported desktop app is running, Runway also checks for account changes
-every 90 seconds. Closing the workspace leaves the menu bar active. Quitting Runway
+Local writes coalesce for 15 seconds for Codex and T3, or 30 seconds for
+Claude Code and OpenCode. Unchanged agent sources reuse their saved snapshots;
+SQLite shared-memory activity does not trigger a read. Account checks run on
+launch, foreground and wake with a 15-minute budget, or immediately on manual
+refresh. There is no periodic account polling. Closing the workspace leaves the menu bar active. Quitting Runway
 stops collection. Use the menu bar refresh button for an immediate check. Widgets retain their last observation
 until Runway publishes a changed snapshot. Optional desktop and iPhone reset alerts
 depend on a refresh confirming the reset; automatic alerts require Runway to be
@@ -107,6 +110,38 @@ open alongside ChatGPT, Codex or T3 Code.
 
 App updates are checked manually with **Runway → Check for Updates…**; there are
 no scheduled update checks.
+
+### OpenAI API tokens
+
+Runway automatically detects supported local Codex CLI, Claude Code, OpenCode and
+enabled T3 usage without requiring Codex desktop to be open. Local updates use
+filesystem events, not recurring helper launches or history scans. Tracking and
+folder access permissions still apply.
+
+For a separate API app or script that keeps no supported local history, connect
+OpenAI's organization reporting below. No exports, SDK changes, proxy or base URL
+changes are required. OpenAI does not provide a system-wide usage feed for an
+ordinary project API key, and Runway cannot infer arbitrary encrypted requests.
+
+Open **Overview → OpenAI API**, or connect in **Settings → OpenAI API**, using an
+organization [Admin API key](https://developers.openai.com/api/docs/guides/admin-apis).
+Runway stores the key in macOS Keychain and reads organization usage directly
+from OpenAI, across all projects, API keys, models and apps. A project API key
+cannot access this report. No credentials are discovered or imported from other apps.
+
+The first connection reads all daily history returned by OpenAI from January 2020
+onward. Later refreshes replace the latest eight UTC days and keep older history;
+**Recheck all history** also picks up older corrections. The view shows all reported
+history, the last 30 UTC days, and today. Completions, embeddings and moderations
+are included. Cached input and modality subtotals are already part of input/output
+tokens and are never added a second time. Services reporting images, characters,
+seconds or storage have no token count in this report.
+
+These are OpenAI's reported aggregates, subject to its coverage and reporting delay.
+They stay separate from local coding usage to avoid overlap. An incomplete page or
+failed endpoint keeps the last complete report. Automatic API reads run every 15 minutes while connected and Runway is open, plus
+launch, activation and opening the API view when due. Manual refresh is available.
+These are read-only HTTP queries, with no model calls or Codex helper launches.
 
 ## Privacy
 
@@ -125,9 +160,14 @@ usage cache and never reads conversation text from its database.
 
 When the Codex CLI or ChatGPT desktop app is installed, Runway also asks Codex's
 app-server for account daily usage, lifetime totals, and current limits. The app-server may
-contact OpenAI using your existing sign-in. The monitor does not upload prompts,
-responses, or local session history. GitHub is
+contact OpenAI using your existing sign-in. Local session history is never uploaded.
+Runway never proxies or changes API requests from other apps. GitHub is
 used only for optional Sparkle updates. See the full [privacy policy](docs/privacy.html).
+
+If you connect OpenAI API usage, Runway sends the saved Admin key only to
+`https://api.openai.com/v1/organization/usage/` and stores daily aggregate counts in
+Application Support. It sends no local logs or conversation content. Disconnecting
+removes Runway's saved key and API usage cache.
 
 ## Requirements
 

@@ -137,8 +137,12 @@ struct SnapshotRefreshRepairTests {
         #expect(reloaded.lastAccountAttempt == now)
         #expect(!SnapshotRefresh.shouldReadAccount(lastAttempt: reloaded.lastAccountAttempt,
             trigger: .fallbackTimer, now: now.addingTimeInterval(15)))
-        #expect(SnapshotRefresh.shouldReadAccount(lastAttempt: reloaded.lastAccountAttempt,
+        #expect(!SnapshotRefresh.shouldReadAccount(lastAttempt: reloaded.lastAccountAttempt,
             trigger: .fallbackTimer, now: now.addingTimeInterval(60)))
+        #expect(!SnapshotRefresh.shouldReadAccount(lastAttempt: reloaded.lastAccountAttempt,
+            trigger: .foreground, now: now.addingTimeInterval(60)))
+        #expect(SnapshotRefresh.shouldReadAccount(lastAttempt: reloaded.lastAccountAttempt,
+            trigger: .foreground, now: now.addingTimeInterval(900)))
     }
 
     @Test("Legacy background migration stops the old label and removes only its registration")
