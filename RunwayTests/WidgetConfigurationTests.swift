@@ -27,15 +27,17 @@ struct WidgetConfigurationTests {
             )
         }
 
-        let lifetime = AnalysisChartData.points(
-            from: days,
-            period: .lifetime,
-            measure: .tokens,
-            calendar: calendar
-        )
-
-        #expect(lifetime.map(\.value) == [7, 7])
-        #expect(AnalysisChartData.points(from: days, period: .month, measure: .tokens).count == 14)
+        var snapshot = CodexUsageSnapshot.empty
+        snapshot.activityDays = days
+        snapshot.lifetime = days.reduce(into: .zero) { $0.add($1.usage) }
+        let now = try #require(days.last?.date)
+        let lifetime = UsageTrend(snapshot: snapshot, selection: AnalysisSelection(period: .lifetime),
+                                  calendar: calendar, now: now)
+        #expect(lifetime.points.map(\.value) == [7, 7])
+        let month = UsageTrend(snapshot: snapshot, selection: AnalysisSelection(period: .month),
+                               calendar: calendar, now: now)
+        #expect(month.scale == .daily)
+        #expect(month.points.filter { $0.value > 0 }.count == 14)
     }
 
     @Test("Lifetime chart and widget use the same account buckets as the total")
@@ -52,9 +54,10 @@ struct WidgetConfigurationTests {
         snapshot.accountUsageObservedAt = now
         snapshot.accountUsageDays = [AccountUsageDay(date: first, tokens: 5_400),
             AccountUsageDay(date: second, tokens: 4_800)]
-        let accountDays = try #require(snapshot.accountDays(for: .lifetime, calendar: calendar, now: now))
-        #expect(AnalysisChartData.points(from: accountDays, period: .lifetime, calendar: calendar)
-            .reduce(0) { $0 + Int($1.value) } == 10_200)
+        let lifetime = UsageTrend(snapshot: snapshot, selection: AnalysisSelection(period: .lifetime),
+                                  calendar: calendar, now: now)
+        #expect(lifetime.isAccount)
+        #expect(lifetime.points.reduce(0) { $0 + Int($1.value) } == 10_200)
         let widget = WidgetFamilySemanticBuilder.content(snapshot: snapshot,
             configuration: WidgetDisplayConfiguration(family: .usagePulse, style: .precisionInstrument,
                 theme: .crimson, period: .lifetime, dashboardArrangement: .balanced),
@@ -216,6 +219,31 @@ struct WidgetConfigurationTests {
         #expect(widget.path == "/Users/example/Library/Containers/com.codexusage.CodexUsageMonitor.widget3/Data/Library/Application Support/Runway")
     }
 
+    @Test("Widget cache pulls provider snapshots, theme and images, then picks up changes")
+    func widgetCacheUpdates() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("app")
+        let cache = root.appendingPathComponent("widget")
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("widget-backgrounds"),
+                                                withIntermediateDirectories: true)
+        var configuration = DesktopWidgetConfigurations.defaults(appearance: nil)
+        configuration.medium.theme = .christmas
+        let settings = try JSONEncoder().encode(configuration)
+        try settings.write(to: app.appendingPathComponent("desktop-widgets.json"))
+        for revision in ["first", "second"] {
+            let data = Data(revision.utf8)
+            let paths = ["snapshot.json", "claude-snapshot.json", "opencode-snapshot.json", "widget-backgrounds/medium.jpg"]
+            for path in paths { try data.write(to: app.appendingPathComponent(path), options: .atomic) }
+            #expect(WidgetDataBridge.sync(from: app, to: cache))
+            for path in paths {
+                #expect(try Data(contentsOf: cache.appendingPathComponent(path)) == data)
+            }
+            let cached = try Data(contentsOf: cache.appendingPathComponent("desktop-widgets.json"))
+            #expect(try JSONDecoder().decode(DesktopWidgetConfigurations.self, from: cached).medium.theme == .christmas)
+        }
+    }
+
     @Test("Widget data synchronization mirrors background image deletion")
     func widgetBackgroundDeletionSync() throws {
         let root = FileManager.default.temporaryDirectory
@@ -233,7 +261,17 @@ struct WidgetConfigurationTests {
         )
         try Data("stale".utf8).write(to: staleImage)
 
+        #expect(!WidgetDataBridge.hasReadableData(in: source))
+        #expect(!WidgetDataBridge.sync(from: source, to: destination))
+        #expect(FileManager.default.fileExists(atPath: staleImage.path))
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let settings = Data("Christmas".utf8)
+        try settings.write(to: source.appendingPathComponent("desktop-widgets.json"))
+        try settings.write(to: source.appendingPathComponent("settings-v2.json"))
+        #expect(WidgetDataBridge.hasReadableData(in: source))
         #expect(WidgetDataBridge.sync(from: source, to: destination))
+        #expect(try Data(contentsOf: destination.appendingPathComponent("desktop-widgets.json")) == settings)
+        #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("settings-v2.json").path))
         #expect(!FileManager.default.fileExists(atPath: staleImage.path))
     }
 
@@ -331,6 +369,16 @@ struct WidgetConfigurationTests {
         #expect(result.family == .dashboard)
         #expect(result.period == .month)
         #expect(result.dashboardArrangement == .activityFirst)
+    }
+
+    @Test("Workspace and widget themes share their accents and preserve saved identifiers")
+    func sharedThemePalette() {
+        #expect(AppTheme(rawValue: "rain")?.label == "Moss")
+        for theme in AppTheme.allCases {
+            let palette = WidgetStylePalette.make(style: .nativeGlass, theme: theme.widgetTheme,
+                monochrome: false, colorScheme: theme.colorScheme)
+            #expect(palette.accent == theme.accent)
+        }
     }
 
     @Test("Classic Red surfaces remain neutral and its gradient remains red")
@@ -482,6 +530,60 @@ struct WidgetConfigurationTests {
                     #expect(try #require(renderer.cgImage).width == Int(frame.width))
                   }
                 }
+            }
+        }
+    }
+
+    @Test("A gap in five-hour history never plots weekly allowance or a synthetic zero")
+    func allowanceChartKeepsOneWindow() {
+        let now = Date()
+        var snapshot = widgetFixture(now: now)
+        snapshot.rateLimits?.history = [
+            .init(date: now.addingTimeInterval(-7200), fiveHourUsedPercent: 10, weeklyUsedPercent: 55),
+            .init(date: now.addingTimeInterval(-3600), fiveHourUsedPercent: nil, weeklyUsedPercent: 58),
+            .init(date: now, fiveHourUsedPercent: 25, weeklyUsedPercent: 60)
+        ]
+        let config = WidgetDisplayConfiguration(family: .limits, style: .nativeGlass, theme: .christmas,
+                                                period: .sevenDays, dashboardArrangement: .balanced)
+        func values() -> [Double]? {
+            WidgetFamilySemanticBuilder.content(snapshot: snapshot, configuration: config, now: now).chart?.points.map(\.value)
+        }
+        #expect(values() == [90, 75])
+        snapshot.rateLimits?.fiveHour?.resetsAt = now
+        #expect(values() == [45, 42, 40])
+    }
+
+    @MainActor
+    @Test("Widget content keeps a clear edge at compact desktop sizes")
+    func compactWidgetInsets() throws {
+        let now = Date()
+        var snapshot = widgetFixture(now: now)
+        snapshot.currentModel = "claude-sonnet-5-5"
+        for family in CodexWidgetFamily.allCases {
+            for size in CodexUsageCardSize.allCases {
+                let width = size == .small ? 155 : 329
+                let height = size == .large ? 329 : 155
+                let renderer = ImageRenderer(content: CodexWidgetFamilyView(
+                    snapshot: snapshot,
+                    configuration: WidgetDisplayConfiguration(family: family, style: .nativeGlass,
+                        theme: .christmas, period: .sevenDays, dashboardArrangement: .activityFirst),
+                    size: size, monochrome: false, now: now)
+                    .frame(width: CGFloat(width), height: CGFloat(height)).padding(8))
+                renderer.scale = 1
+                let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+                // Render beyond the widget frame so a clipped edge cannot pass as a fit.
+                let bounds = CGRect(x: 13, y: 13, width: width - 10, height: height - 10)
+                var overflow = false
+                for y in 0..<image.pixelsHigh {
+                    for x in 0..<image.pixelsWide where !bounds.contains(CGPoint(x: x, y: y)) {
+                        if (image.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 {
+                            overflow = true
+                            break
+                        }
+                    }
+                    if overflow { break }
+                }
+                #expect(!overflow, "\(family.rawValue) \(String(describing: size)) content crossed the inset")
             }
         }
     }

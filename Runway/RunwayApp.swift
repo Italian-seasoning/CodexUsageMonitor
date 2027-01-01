@@ -14,7 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var sourceAppObservers: [NSObjectProtocol] = []
     private var wakeObserver: NSObjectProtocol?
     private var dataAccessObserver: NSObjectProtocol?
+    private var claudeObserver: NSObjectProtocol?
+    private var accountTimer: Timer?
     private let sourceChangeMonitor = SourceChangeMonitor()
+    private let agentMonitors = [SourceChangeMonitor(agent: .claude), SourceChangeMonitor(agent: .opencode)]
     private var activationScheduled = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -37,12 +40,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         _ = AppUpdater.shared
         if BackgroundRefreshAgent.isStableInstall {
+            LoginItem.enableOnFirstLaunch()
             AppRegistration.refresh()
         }
         DispatchQueue.global(qos: .utility).async {
             _ = BackgroundRefreshAgent.uninstall()
         }
         updateSourceMonitoring()
+        updateAgentMonitoring()
+        claudeObserver = NotificationCenter.default.addObserver(forName: .claudeTrackingDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.updateAgentMonitoring()
+            AgentSnapshotRefresh.runAll(force: true)
+        }
         sourceAppObservers = [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification].map { name in
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
                 guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -61,9 +70,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             forName: NSWorkspace.didWakeNotification,
             object: nil,
             queue: .main
-        ) { _ in
-            Task { _ = await RefreshCoordinator.shared.refresh(trigger: .wake) }
+        ) { [weak self] _ in
+            self?.requestRefresh(.wake)
         }
+        // One refresh at launch, so a login launch updates widgets and the droplet
+        // even when the window never comes to the front.
+        requestRefresh(.launch)
         showMainWindowSoon()
     }
 
@@ -74,7 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        accountTimer?.invalidate()
         sourceChangeMonitor.stop()
+        agentMonitors.forEach { $0.stop() }
         if let compactObserver { NotificationCenter.default.removeObserver(compactObserver) }
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
@@ -111,14 +125,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func updateSourceMonitoring() {
         if OnboardingStateStore.hasCurrentCodexDataAccess() && SourceChangeMonitor.isSourceAppRunning {
             sourceChangeMonitor.start()
+            // Account usage and resets can change without a local session write.
+            if accountTimer == nil {
+                let timer = Timer(timeInterval: 90, repeats: true) { _ in
+                    Task { _ = await RefreshCoordinator.shared.refresh(trigger: .fallbackTimer) }
+                }
+                timer.tolerance = 10
+                RunLoop.main.add(timer, forMode: .common)
+                accountTimer = timer
+            }
             requestRefresh(.launch)
         } else {
+            accountTimer?.invalidate()
+            accountTimer = nil
             sourceChangeMonitor.stop()
         }
     }
 
     private func requestRefresh(_ trigger: RefreshTrigger) {
         Task { _ = await RefreshCoordinator.shared.refresh(trigger: trigger) }
+        AgentSnapshotRefresh.runAll()
+    }
+
+    private func updateAgentMonitoring() {
+        agentMonitors.forEach { AgentSnapshotRefresh.isEnabled ? $0.start() : $0.stop() }
     }
 
     private func showMainWindowSoon() {
@@ -142,14 +172,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         if window == nil {
             let window = GlassWorkspaceWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 480, height: 500),
+                contentRect: NSRect(origin: .zero, size: WorkspaceLayout.initial),
                 styleMask: [.borderless, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
                 defer: false
             )
             window.title = "Runway"
             window.identifier = NSUserInterfaceItemIdentifier("Runway.MainWindow")
-            window.minSize = NSSize(width: 448, height: 460)
+            window.minSize = WorkspaceLayout.minimum
             window.isOpaque = false
             window.backgroundColor = .clear
             // ContentView applies the selected theme on the main actor.
@@ -162,10 +192,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.isReleasedWhenClosed = false
             window.isRestorable = false
             window.delegate = self
-            window.contentView = NSHostingView(
+            let host = NSHostingView(
                 rootView: CodexUsageRootView()
                     .environmentObject(RunwayApp.sharedSettingsModel)
             )
+            host.safeAreaRegions = []
+            window.contentView = host
             window.center()
             self.window = window
         }
@@ -228,6 +260,10 @@ enum RunwayEntry {
     @MainActor
     static func main() {
         let arguments = ProcessInfo.processInfo.arguments
+        // The Codex "runway-monitor" plugin starts this binary as an MCP helper.
+        // This build has no MCP server, so never open the full app for it:
+        // doing so launched a new Runway window with every Codex thread.
+        if arguments.contains("--monitor-mcp") { exit(EXIT_FAILURE) }
         guard arguments.contains("--background-refresh"),
               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
         else {

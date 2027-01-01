@@ -18,7 +18,7 @@ struct WidgetsView: View {
     @State private var presetName = ""
 
     var body: some View {
-        pageContent
+        workspace
             .task {
                 loadCustomBackgroundImage()
                 refreshConfiguredSizes()
@@ -36,38 +36,25 @@ struct WidgetsView: View {
             }
     }
 
-    private var pageContent: some View {
-        VStack(spacing: 0) {
-            pageHeader
-            workspace
-        }
-    }
-
-    private var pageHeader: some View {
-        AppSectionHeader(section: .widgets) {
-            EmptyView()
-        }
-    }
-
     private var workspace: some View {
         GeometryReader { geometry in
             if geometry.size.width < 650 {
                 ScrollView {
-                    VStack(spacing: 12) {
+                    VStack(spacing: AppSpacing.sm) {
                         sizeControls
                         compactPreview(height: min(selectedSize.previewFrame.height, geometry.size.width - 28))
                         contentControls
                         appearanceControls
                     }
-                    .padding(14)
+                    .padding(AppSpacing.sm)
                 }
             } else {
                 ScrollView {
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: AppSpacing.sm) {
                         controls.frame(width: 310)
                         preview.frame(maxWidth: .infinity, minHeight: 448)
                     }
-                    .padding(16)
+                    .padding(AppSpacing.md)
                 }
                 .task { await loadWallpaper() }
             }
@@ -80,16 +67,16 @@ struct WidgetsView: View {
             let scale = min(1, geometry.size.width / frame.width, height / frame.height)
             ZStack {
                 if currentConfiguration.backgroundMode == .customImage, let customBackgroundImage {
-                    CodexWidgetCustomImageBackground(image: customBackgroundImage, light: currentConfiguration.theme == .runway)
+                    CodexWidgetCustomImageBackground(image: customBackgroundImage, light: currentConfiguration.theme.usesLightSurface)
                 } else {
                     CodexWidgetStyleBackground(style: currentConfiguration.style,
                         theme: currentConfiguration.theme, monochrome: currentConfiguration.theme == .monochrome)
                 }
-                CodexWidgetFamilyView(snapshot: snapshot, configuration: currentConfiguration,
+                CodexWidgetFamilyView(snapshot: previewSnapshot, configuration: currentConfiguration,
                     size: selectedSize.cardSize, monochrome: currentConfiguration.theme == .monochrome)
             }
             .frame(width: frame.width, height: frame.height)
-            .clipShape(RoundedRectangle(cornerRadius: 22))
+            .clipShape(RoundedRectangle(cornerRadius: AppRadius.panel))
             .scaleEffect(scale)
             .position(x: geometry.size.width / 2, y: height / 2)
         }
@@ -99,7 +86,7 @@ struct WidgetsView: View {
 
     private var preview: some View {
         DesktopWidgetPreview(
-            snapshot: snapshot,
+            snapshot: previewSnapshot,
             configuration: currentConfiguration,
             size: selectedSize,
             wallpaper: wallpaper,
@@ -109,7 +96,7 @@ struct WidgetsView: View {
     }
 
     private var controls: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: AppSpacing.sm) {
             sizeControls
             contentControls
             appearanceControls
@@ -117,9 +104,9 @@ struct WidgetsView: View {
     }
 
     private var sizeControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("Size").font(.system(size: 12, weight: .semibold))
+        VStack(alignment: .leading, spacing: AppSpacing.xs) {
+            HStack(spacing: AppSpacing.xs) {
+                Text("Size").font(.system(size: AppTypeScale.label, weight: .semibold))
                 Spacer()
                 Circle()
                     .fill(configuredSizes.contains(selectedSize) ? AppPalette.positive : AppPalette.muted)
@@ -140,6 +127,17 @@ struct WidgetsView: View {
 
     private var contentControls: some View {
         InspectorSection(title: "Content") {
+                let sources = UsageProvider.active().filter { $0 != currentConfiguration.provider } + [currentConfiguration.provider]
+                if sources.count > 1 {
+                    LabeledContent("Source") {
+                        Picker("Source", selection: configurationBinding(\WidgetDisplayConfiguration.provider)) {
+                            ForEach(UsageProvider.allCases.filter(sources.contains)) { Text($0.displayName).tag($0) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 165)
+                    }
+                }
+
                 LabeledContent("Widget") {
                     Picker("Widget", selection: configurationBinding(\WidgetDisplayConfiguration.family)) {
                         ForEach(CodexWidgetFamily.allCases) { family in
@@ -225,8 +223,16 @@ struct WidgetsView: View {
                     .frame(width: 165)
                 }
 
+                if customBackgroundImage != nil || currentConfiguration.backgroundMode == .customImage {
+                    let usingImage = currentConfiguration.backgroundMode == .customImage
+                    Button(usingImage ? "Use theme background" : "Restore custom image") {
+                        var configuration = currentConfiguration
+                        configuration.backgroundMode = usingImage ? .styled : .customImage
+                        save(configuration)
+                    }
+                }
                 LabeledContent("Background") {
-                    HStack(spacing: 8) {
+                    HStack(spacing: AppSpacing.xs) {
                         Button(currentConfiguration.backgroundMode == .customImage ? "Replace…" : "Choose Image…") {
                             chooseBackgroundImage()
                         }
@@ -246,7 +252,7 @@ struct WidgetsView: View {
                 Divider().overlay(AppPalette.divider)
 
                 LabeledContent("Save mix") {
-                    HStack(spacing: 6) {
+                    HStack(spacing: AppSpacing.xs) {
                         TextField("Name", text: $presetName)
                         Button("Save") { savePreset() }
                             .disabled(presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -261,6 +267,12 @@ struct WidgetsView: View {
                     .buttonStyle(.borderless)
                 }
         }
+    }
+
+    private var previewSnapshot: CodexUsageSnapshot {
+        let provider = currentConfiguration.provider
+        return snapshot.provider == provider ? snapshot
+            : SnapshotDisplay.load(provider: provider) ?? .empty(for: provider)
     }
 
     private var currentConfiguration: WidgetDisplayConfiguration {
@@ -323,13 +335,13 @@ struct WidgetsView: View {
             return false
         }
         configurations = updated
-        let synced = CodexWidgetReloader.reloadAll()
+        let ready = CodexWidgetReloader.reloadAll()
         var record = BackgroundRefreshAgent.loadRecord() ?? BackgroundRefreshRecord(
             lastAttempt: .now, lastSuccess: nil, durationSeconds: 0, error: nil)
-        record.recordWidgetReload(succeeded: synced)
+        record.recordWidgetReload(succeeded: ready)
         BackgroundRefreshAgent.saveRecord(record)
         NotificationCenter.default.post(name: .codexUsageSnapshotDidChange, object: nil)
-        if !synced { widgetError = "Settings were saved, but the widget could not refresh. The next update will retry." }
+        if !ready { widgetError = "Settings were saved, but the widget could not refresh. The next update will retry." }
         return true
     }
 
@@ -467,7 +479,7 @@ private struct DesktopWidgetPreview: View {
                 .fill(.ultraThinMaterial)
                 .frame(height: 25)
 
-            HStack(spacing: 6) {
+            HStack(spacing: AppSpacing.xs) {
                 Circle().fill(.white.opacity(0.82)).frame(width: 4, height: 4)
                 Text("Desktop · top-left preview")
                     .font(.system(size: AppTypeScale.caption, weight: .semibold))
@@ -477,16 +489,16 @@ private struct DesktopWidgetPreview: View {
                     .font(.system(size: AppTypeScale.caption, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.88))
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, AppSpacing.sm)
             .frame(height: 25)
 
             widget
-                .padding(.leading, 28)
+                .padding(.leading, AppSpacing.lg)
                 .padding(.top, 48)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: AppRadius.panel, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: AppRadius.panel, style: .continuous)
                 .stroke(AppPalette.panelBorder, lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.24), radius: 16, y: 8)
@@ -526,9 +538,9 @@ private struct DesktopWidgetPreview: View {
             )
         }
         .frame(width: size.previewFrame.width, height: size.previewFrame.height)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: AppRadius.panel, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: AppRadius.panel, style: .continuous)
                 .stroke(Color.white.opacity(0.12), lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.3), radius: 14, y: 8)
@@ -537,7 +549,7 @@ private struct DesktopWidgetPreview: View {
     @ViewBuilder
     private var widgetBackground: some View {
         if usesCustomBackground, let customBackground {
-            CodexWidgetCustomImageBackground(image: customBackground, light: configuration.theme == .runway)
+            CodexWidgetCustomImageBackground(image: customBackground, light: configuration.theme.usesLightSurface)
         } else {
             CodexWidgetStyleBackground(
                 style: configuration.style,
@@ -700,12 +712,13 @@ private extension CodexWidgetStyle {
 private extension WidgetPresetMode {
     var title: String {
         switch self {
-        case .rain: "Vancouver Rain"
-        case .autumn: "Autumn Glass"
-        case .summer: "Summer"
+        case .rain: "Moss"
+        case .autumn: "Ember"
+        case .christmas: "Christmas"
+        case .summer: "Rosewood"
         case .classicRed: "Classic Red"
-        case .darkGlass: "Dark Glass"
-        case .frosted: "Frosted Coast"
+        case .darkGlass: "Graphite"
+        case .frosted: "Paper"
         case .signal: "Signal"
         case .saved: "Saved Preset"
         case .custom: "Custom"
